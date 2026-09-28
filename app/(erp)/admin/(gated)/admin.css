@@ -339,6 +339,42 @@
     margin: 0;
 }
 
+/* Page header parts shared by the admin detail pages (edit, approve, ERP). */
+.dashboard-header .adm-back + h1 { margin-top: 0; }
+/* Back link above a page title, on the dark canvas. Sized to its label
+   rather than stretched across the header. */
+.adm-back {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 14px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(167, 139, 250, 0.4);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+}
+.vc-app .adm-back { background: rgba(124, 58, 237, 0.14); color: #ddd6fe; }
+.vc-app .adm-back:hover { background: rgba(124, 58, 237, 0.26); color: #ffffff; }
+
+/* Page subtitle on the dark canvas: readable, with the client name bright. */
+.adm-sub { margin: 0; font-size: 14px; color: #c4b5fd; }
+.adm-sub strong { color: #ffffff; font-weight: 700; }
+
+/* Section heading that sits directly on the dark canvas (ERP overview). */
+.adm-section-h {
+    font-size: 15px;
+    font-weight: 800;
+    color: #ede9fe;
+    margin-bottom: 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(167, 139, 250, 0.3);
+}
+
 /* Responsive Media Queries */
 @media (max-width: 1024px) {
     .dashboard-sidebar {

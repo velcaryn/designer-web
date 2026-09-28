@@ -224,7 +224,7 @@ export default function EditClientPage({ params }) {
         submit();
     }
 
-    if (loading) return <div style={{ padding: '40px' }}>Loading client workspace settings...</div>;
+    if (loading) return <div style={{ padding: '40px', color: '#c4b5fd', fontWeight: 600 }}>Loading client workspace settings...</div>;
     if (!client) return null;
 
     async function handleDeleteUser(t) {
@@ -537,9 +537,9 @@ export default function EditClientPage({ params }) {
     return (
         <div style={{ maxWidth: '1100px', margin: '0 auto' }}>
             <div className="dashboard-header">
-                <button onClick={() => router.back()} className="ccs-btn ccs-btn--ghost" style={{ marginBottom: '16px' }}>Back</button>
-                <h1 style={{ fontSize: '24px', fontWeight: 800, color: '#2d1752' }}>Manage SaaS Client</h1>
-                <p style={{ color: '#6c757d' }}>
+                <button type="button" onClick={() => router.back()} className="adm-back">&larr; Back</button>
+                <h1 style={{ fontSize: '24px', fontWeight: 800 }}>Manage SaaS Client</h1>
+                <p className="adm-sub">
                     Access, plan and credentials for <strong>{client.businessName}</strong>
                 </p>
             </div>

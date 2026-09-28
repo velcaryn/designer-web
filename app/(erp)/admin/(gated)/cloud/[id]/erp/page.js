@@ -41,20 +41,20 @@ export default function TenantErpOverviewPage({ params }) {
             .finally(() => setLoading(false));
     }, [id, router]);
 
-    if (loading) return <div style={{ padding: '40px', color: '#6b7280' }}>Loading ERP overview…</div>;
+    if (loading) return <div style={{ padding: '40px', color: '#c4b5fd', fontWeight: 600 }}>Loading ERP overview…</div>;
     if (!tenant || !erp) return null;
 
     return (
         <div style={{ maxWidth: '1200px', margin: '0 auto' }}>
             <div className="dashboard-header" style={{ marginBottom: '24px' }}>
-                <Link href="/admin/cloud" style={{ fontSize: '13px', color: '#4A1088', fontWeight: 600, textDecoration: 'none' }}>← All Clients</Link>
-                <h1 style={{ fontSize: '24px', fontWeight: 800, color: '#2d1752', marginTop: '4px' }}>🏢 ERP Overview - {tenant.businessName}</h1>
-                <p style={{ color: '#6c757d' }}>Read-only view of this client&rsquo;s CRM pipeline and purchasing activity, as recorded in their Cloud dashboard.</p>
+                <Link href="/admin/cloud" className="adm-back">&larr; All Clients</Link>
+                <h1 style={{ fontSize: '24px', fontWeight: 800 }}>🏢 ERP Overview - {tenant.businessName}</h1>
+                <p className="adm-sub">Read-only view of this client&rsquo;s CRM pipeline and purchasing activity, as recorded in their Cloud dashboard.</p>
             </div>
 
             {/* CRM Summary */}
             <section style={{ marginBottom: '28px' }}>
-                <h2 style={sectionHeading}>💼 CRM - Leads Pipeline</h2>
+                <h2 className="adm-section-h">💼 CRM - Leads Pipeline</h2>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '16px' }}>
                     <StatCard label="Total Leads" value={erp.crm.totalLeads} />
                     <StatCard label="Open Pipeline Value" value={`₹${money(erp.crm.openPipelineValue)}`} />
@@ -105,7 +105,7 @@ export default function TenantErpOverviewPage({ params }) {
 
             {/* Purchases Summary */}
             <section>
-                <h2 style={sectionHeading}>🛒 Purchases - Orders &amp; Vendors</h2>
+                <h2 className="adm-section-h">🛒 Purchases - Orders &amp; Vendors</h2>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '16px' }}>
                     <StatCard label="Total Purchase Orders" value={erp.purchases.totalOrders} />
                     <StatCard label="Total Vendors" value={erp.purchases.totalVendors} />
@@ -159,7 +159,7 @@ export default function TenantErpOverviewPage({ params }) {
 
             {/* Inventory Summary */}
             <section style={{ marginTop: '28px' }}>
-                <h2 style={sectionHeading}>📦 Inventory - Stock Overview</h2>
+                <h2 className="adm-section-h">📦 Inventory - Stock Overview</h2>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '16px' }}>
                     <StatCard label="Warehouses" value={erp.inventory.totalWarehouses} />
                     <StatCard label="Stock Moves Recorded" value={erp.inventory.totalStockMoves} />
@@ -193,7 +193,7 @@ export default function TenantErpOverviewPage({ params }) {
 
             {/* Expenses Summary */}
             <section style={{ marginTop: '28px' }}>
-                <h2 style={sectionHeading}>🧾 Expenses - Claims Overview</h2>
+                <h2 className="adm-section-h">🧾 Expenses - Claims Overview</h2>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '16px' }}>
                     <StatCard label="Total Claims" value={erp.expenses.totalExpenses} />
                     <StatCard label="Pending Approval Value" value={`₹${money(erp.expenses.pendingApprovalValue)}`} accent="#1d4ed8" />
@@ -231,7 +231,7 @@ export default function TenantErpOverviewPage({ params }) {
 
             {/* Accounting Summary */}
             <section style={{ marginTop: '28px' }}>
-                <h2 style={sectionHeading}>💰 Accounting - Ledger Overview</h2>
+                <h2 className="adm-section-h">💰 Accounting - Ledger Overview</h2>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '16px' }}>
                     <StatCard label="Total Income" value={`₹${money(erp.accounting.totalIncome)}`} accent="#166534" />
                     <StatCard label="Total Expense" value={`₹${money(erp.accounting.totalExpense)}`} accent="#dc2626" />
@@ -283,7 +283,7 @@ export default function TenantErpOverviewPage({ params }) {
 
             {/* HR Summary */}
             <section style={{ marginTop: '28px' }}>
-                <h2 style={sectionHeading}>👷 HR - Team Overview</h2>
+                <h2 className="adm-section-h">👷 HR - Team Overview</h2>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginBottom: '16px' }}>
                     <StatCard label="Total Employees" value={erp.hr.totalEmployees} />
                     <StatCard label="Active Employees" value={erp.hr.activeEmployees} accent="#166534" />
@@ -336,7 +336,6 @@ function StatCard({ label, value, accent = '#4A1088' }) {
     );
 }
 
-const sectionHeading = { fontSize: '15px', fontWeight: 800, color: '#2d1752', marginBottom: '14px', paddingBottom: '8px', borderBottom: '2px solid #ede9fe' };
 const tableWrap = { background: '#fff', borderRadius: '12px', border: '1px solid #e5e7eb', overflow: 'hidden', boxShadow: '0 2px 8px rgba(0,0,0,0.03)' };
 const tableStyle = { width: '100%', borderCollapse: 'collapse', fontSize: '13.5px' };
 const thStyle = { padding: '12px 14px', textAlign: 'left', fontWeight: 700, fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.5px', color: '#2d1752', borderBottom: '2px solid #ede9fe' };

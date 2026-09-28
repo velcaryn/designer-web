@@ -65,10 +65,12 @@ export default function ModuleAccessPreview({ entitlements, onToggleOverride }) 
 
             <style>{`
                 .map-wrap { display: flex; flex-direction: column; gap: 14px; }
-                .map-summary { font-size: 12.5px; color: #6b7280; font-weight: 600; }
-                .map-group-label { font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
+                .map-summary { font-size: 12.5px; color: #334155; font-weight: 600; }
+                .map-group-label { font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
                 .map-chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
-                .map-chip {
+                /* .vc-app scoping: app-reset.css paints .vc-app button at (0,1,1), which
+                   beat these single-class rules and left the chips as ghost outlines. */
+                .vc-app .map-chip {
                     display: inline-flex; align-items: center; gap: 6px;
                     font-size: 11.5px; font-weight: 700; padding: 5px 10px;
                     border-radius: 999px; border: 1.5px solid transparent;
@@ -77,22 +79,22 @@ export default function ModuleAccessPreview({ entitlements, onToggleOverride }) 
                 button.map-chip:not(:disabled) { cursor: pointer; }
                 .map-chip:disabled { cursor: default; }
 
-                .map-chip--plan, .map-chip--always, .map-chip--suite, .map-chip--unrestricted {
+                .vc-app .map-chip--plan, .vc-app .map-chip--always, .vc-app .map-chip--suite, .vc-app .map-chip--unrestricted {
                     color: #166534; background: #dcfce7; border-color: #bbf7d0;
                 }
-                .map-chip--vertical, .map-chip--override-on {
+                .vc-app .map-chip--vertical, .vc-app .map-chip--override-on {
                     color: #6d28d9; background: #ede9fe; border-color: #ddd6fe;
                 }
-                .map-chip--not-in-plan {
+                .vc-app .map-chip--not-in-plan {
                     color: #b45309; background: #fef3c7; border-color: #fde68a;
                 }
-                .map-chip--hidden-by-profile, .map-chip--override-off {
-                    color: #94a3b8; background: #f1f5f9; border-color: #e2e8f0; text-decoration: line-through;
+                .vc-app .map-chip--hidden-by-profile, .vc-app .map-chip--override-off {
+                    color: #64748b; background: #f1f5f9; border-color: #cbd5e1; text-decoration: line-through;
                 }
                 /* Billing states read as a deliberate hold, not as "not applicable" -
                    red rather than grey, so an admin scanning the grid can tell at a
                    glance that these came back off because of money, not configuration. */
-                .map-chip--restricted, .map-chip--trial-expired, .map-chip--suspended {
+                .vc-app .map-chip--restricted, .vc-app .map-chip--trial-expired, .vc-app .map-chip--suspended {
                     color: #b91c1c; background: #fee2e2; border-color: #fecaca; text-decoration: line-through;
                 }
                 .map-chip-tag { font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.85; text-decoration: none; }

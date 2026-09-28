@@ -27,7 +27,7 @@
 .ccs-rail-group {
     font-size: 10.5px;
     font-weight: 800;
-    color: #94a3b8;
+    color: #a78bfa;
     text-transform: uppercase;
     letter-spacing: 0.07em;
     padding: 14px 10px 6px;
@@ -43,7 +43,7 @@
     border: none;
     border-radius: 8px;
     background: transparent;
-    color: #475569;
+    color: #e2e8f0;
     font-family: inherit;
     font-size: 13px;
     font-weight: 600;
@@ -57,17 +57,18 @@
    active rule's white text survived, rendering the label invisible.
    See CLAUDE.md and `npm run check:css`. */
 .ccs-rail-item:hover:not(.ccs-rail-item--active) {
-    background: #f1f5f9;
-    color: #1e293b;
-}
-
-.ccs-rail-item--active {
-    background: #4A1088;
+    background: rgba(167, 139, 250, 0.14);
     color: #ffffff;
 }
 
+.ccs-rail-item--active {
+    background: #6d28d9;
+    color: #ffffff;
+    box-shadow: inset 3px 0 0 #c4b5fd;
+}
+
 .ccs-rail-item:focus-visible {
-    outline: 2px solid #4A1088;
+    outline: 2px solid #c4b5fd;
     outline-offset: 2px;
 }
 
@@ -77,8 +78,8 @@
     min-width: 20px;
     padding: 1px 7px;
     border-radius: 999px;
-    background: #e2e8f0;
-    color: #475569;
+    background: rgba(255, 255, 255, 0.14);
+    color: #f1f5f9;
     font-size: 10.5px;
     font-weight: 800;
     text-align: center;
@@ -89,13 +90,14 @@
     color: #ffffff;
 }
 
-.ccs-rail-badge--warn { background: #fecaca; color: #b91c1c; }
+.ccs-rail-badge--warn { background: #fecaca; color: #991b1b; }
 .ccs-rail-item--active .ccs-rail-badge--warn { background: rgba(255, 255, 255, 0.28); color: #ffffff; }
 
 /* ── Right panel ─────────────────────────────────────────────────────── */
 
 .ccs-panel {
     min-width: 0;
+    color: #0f172a;
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 14px;
@@ -120,7 +122,7 @@
     margin: 5px 0 0;
     font-size: 12.5px;
     line-height: 1.55;
-    color: #64748b;
+    color: #475569;
 }
 
 .ccs-section + .ccs-section { margin-top: 26px; }
@@ -152,7 +154,7 @@
 .ccs-hint {
     font-size: 11.5px;
     line-height: 1.5;
-    color: #64748b;
+    color: #475569;
 }
 
 .ccs-input,
@@ -245,3 +247,29 @@
     .ccs-rail-item { width: auto; flex: none; white-space: nowrap; }
     .ccs-panel { padding: 20px 18px; }
 }
+
+/*
+ * ── Winning over the app reset ─────────────────────────────────────────
+ *
+ * components/ui/app-reset.css paints `.vc-app button`, `.vc-app select` and
+ * `.vc-app input` at specificity (0,1,1). Every single-class rule above is
+ * (0,1,0), so on the admin's dark canvas the reset won: the Save button went
+ * transparent with inherited white text on a white panel, selects turned
+ * near-black inside a white card, and the rail lost its active fill. Scoping
+ * these under .vc-app lifts them to (0,2,0) so the component's own colours
+ * apply, without touching the reset that the tenant portal relies on.
+ */
+.vc-app .ccs-rail-item { background: transparent; color: #e2e8f0; }
+.vc-app .ccs-rail-item:hover:not(.ccs-rail-item--active) { background: rgba(167, 139, 250, 0.14); color: #ffffff; }
+.vc-app .ccs-rail-item--active { background: #6d28d9; color: #ffffff; }
+
+.vc-app .ccs-input,
+.vc-app .ccs-select { background: #ffffff; color: #0f172a; border: 1.5px solid #cbd5e1; }
+.vc-app .ccs-input::placeholder { color: #94a3b8; }
+.vc-app .ccs-select option { background: #ffffff; color: #0f172a; }
+.vc-app .ccs-input:disabled,
+.vc-app .ccs-select:disabled { background: #f8fafc; color: #94a3b8; }
+
+.vc-app .ccs-btn--primary { background: #4A1088; color: #ffffff; border-color: #4A1088; }
+.vc-app .ccs-btn--ghost { background: #ffffff; color: #334155; border-color: #cbd5e1; }
+.vc-app .ccs-btn--danger { background: #dc2626; color: #ffffff; border-color: #dc2626; }

@@ -120,12 +120,12 @@ export default function CloudApproveRequestPage({ params }) {
     return (
         <div style={{ maxWidth: '800px', margin: '0 auto' }}>
             <div className="dashboard-header">
-                <button onClick={() => router.back()} style={{ ...btnSecondary, marginBottom: '16px', padding: '6px 12px' }}>← Back</button>
-                <h1 style={{ fontSize: '24px', fontWeight: 800, color: '#2d1752' }}>Approve Client Workspace</h1>
-                <p style={{ color: '#6c757d' }}>Review details, update parameters and assign login credentials for <strong>{request.businessName}</strong></p>
+                <button type="button" onClick={() => router.back()} className="adm-back">&larr; Back</button>
+                <h1 style={{ fontSize: '24px', fontWeight: 800 }}>Approve Client Workspace</h1>
+                <p className="adm-sub">Review details, update parameters and assign login credentials for <strong>{request.businessName}</strong></p>
             </div>
 
-            <form onSubmit={handleApprove} style={{ padding: '24px', background: 'white', borderRadius: '12px', boxShadow: '0 2px 8px rgba(0,0,0,0.05)', display: 'flex', flexDirection: 'column', gap: '24px', border: '1px solid #e5e7eb' }}>
+            <form onSubmit={handleApprove} style={{ padding: '24px', background: 'white', color: '#0f172a', borderRadius: '12px', boxShadow: '0 2px 8px rgba(0,0,0,0.05)', display: 'flex', flexDirection: 'column', gap: '24px', border: '1px solid #e5e7eb' }}>
                 
                 {/* Section 1: Client Information */}
                 <div>
@@ -219,6 +219,8 @@ export default function CloudApproveRequestPage({ params }) {
 }
 
 const labelStyle = { display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '4px' };
-const inputStyle = { width: '100%', padding: '10px 14px', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '13.5px', fontFamily: 'inherit', outline: 'none', background: '#fff' };
+// Text colour is explicit: the dark admin theme's reset would otherwise paint
+// white text into these white fields.
+const inputStyle = { width: '100%', padding: '10px 14px', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '13.5px', fontFamily: 'inherit', outline: 'none', background: '#fff', color: '#0f172a' };
 const btnPrimary = { padding: '12px 24px', background: '#4A1088', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer', fontSize: '14px', minHeight: '44px', fontFamily: 'inherit', transition: 'all 0.2s' };
 const btnSecondary = { padding: '12px 24px', background: '#f5f3f9', color: '#4A1088', border: '1px solid #e5e7eb', borderRadius: '8px', fontWeight: 600, cursor: 'pointer', fontSize: '14px', minHeight: '44px', fontFamily: 'inherit' };
