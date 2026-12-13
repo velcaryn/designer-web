@@ -210,6 +210,11 @@ export async function PUT(req, context) {
                     letterheadPage1: tenant?.branding?.letterheadPage1 || '',
                     letterheadPage2: tenant?.branding?.letterheadPage2 || '',
                     useUploadedLetterhead: tenant?.branding?.useUploadedLetterhead || false,
+                    // The seller's taglines (licence numbers and the like) print
+                    // under the business name, same as an invoice made by hand.
+                    companyTag1: tenant?.companyTag1 || '',
+                    companyTag2: tenant?.companyTag2 || '',
+                    companyTag3: tenant?.companyTag3 || '',
                     sellerInfo: {
                         name: tenant?.businessName,
                         address: tenant?.contact?.address ? `${tenant.contact.address.line1}, ${tenant.contact.address.city}, ${tenant.contact.address.state} - ${tenant.contact.address.pin}` : '',
