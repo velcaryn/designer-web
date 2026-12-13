@@ -5,6 +5,8 @@ import { sanitizeStr, sanitizeNum, validateStatusTransition, generateErpNumber }
 import { permissionDenied, approvalBlocked } from '@/lib/permissions';
 import { postPurchaseVoucher } from '@/lib/cloud/accounting/voucherEngine';
 import { postToLedger } from '@/lib/cloud/accounting/postingBridge';
+import { checkBatchMove, formatExpiry } from '@/lib/cloud/inventory/batches';
+import { loadInventorySettings, loadBatchBalances, applyToBalances } from '@/lib/cloud/inventory/stockServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -76,25 +78,76 @@ export async function PUT(req, context) {
                 const catalog = await db.collection('tenant_products').find({ tenantId: user.tenantId }).toArray();
                 const byName = new Map(catalog.map(p => [p.name.trim().toLowerCase(), p]));
 
-                const moves = [];
+                /*
+                 * BATCHES ON RECEIPT. With batch tracking on, every line that
+                 * matches a catalog item must arrive with its batches:
+                 * body.receipt = [{ lineIndex, batches: [{ batchNo, expiry, qty }] }].
+                 * A line may come in as several batches (60 packs from two
+                 * lots). Everything is checked before anything is written, so
+                 * a bad batch on line 7 cannot leave lines 1 to 6 stocked.
+                 * The received quantity may differ from the ordered one (free
+                 * goods, a short delivery); stock follows what actually came,
+                 * and the history says so.
+                 */
+                const settings = await loadInventorySettings(db, user.tenantId);
+                const receiptByLine = new Map(
+                    (Array.isArray(body.receipt) ? body.receipt : [])
+                        .map(r => [Number(r?.lineIndex), Array.isArray(r?.batches) ? r.batches.slice(0, 20) : []])
+                );
+                const lineItems = existing.lineItems || [];
+                const matchedIds = lineItems
+                    .map(l => byName.get(String(l.product || '').trim().toLowerCase())?.itemId)
+                    .filter(Boolean);
+                const balances = settings.batchTracking ? await loadBatchBalances(db, user.tenantId, matchedIds) : [];
+
+                const planned = [];
                 const unmatched = [];
-                for (const line of existing.lineItems || []) {
+                const receivedLines = [];
+                const qtyNotes = [];
+                for (const [index, line] of lineItems.entries()) {
                     const item = byName.get(String(line.product || '').trim().toLowerCase());
-                    if (!item || !line.qty) { if (line.product) unmatched.push(line.product); continue; }
-                    moves.push({
-                        tenantId: user.tenantId,
-                        moveNumber: await generateErpNumber(user.tenantId, 'stockMove'),
-                        itemId: item.itemId,
-                        warehouseId,
-                        type: 'in',
-                        qty: Math.abs(line.qty),
+                    if (!item || !line.qty) { if (line.product) unmatched.push(line.product); receivedLines.push(line); continue; }
+                    const base = {
+                        tenantId: user.tenantId, itemId: item.itemId, warehouseId, type: 'in',
                         reference: existing.poNumber,
                         notes: `Auto-received from PO ${existing.poNumber}`,
                         by: user.email,
-                        createdAt: new Date(),
-                    });
+                    };
+
+                    if (!settings.batchTracking) {
+                        planned.push({ ...base, qty: Math.abs(line.qty) });
+                        receivedLines.push(line);
+                        continue;
+                    }
+
+                    const batches = (receiptByLine.get(index) || []).filter(b => Number(b?.qty) > 0);
+                    if (!batches.length) {
+                        return NextResponse.json({ error: `Line ${index + 1} (${line.product}): enter the batch number${settings.expiryTracking ? ' and expiry' : ''} received.` }, { status: 400 });
+                    }
+                    const lineBatches = [];
+                    for (const b of batches) {
+                        const qty = Math.abs(Number(b.qty));
+                        const check = checkBatchMove({
+                            settings, type: 'in', qty, itemId: item.itemId, warehouseId,
+                            batchNo: b.batchNo, expiry: b.expiry, balances,
+                        });
+                        if (check.error) return NextResponse.json({ error: `Line ${index + 1} (${line.product}): ${check.error}` }, { status: 400 });
+                        const move = { ...base, qty, batchNo: check.batchNo, expiryDate: check.expiryDate };
+                        applyToBalances(balances, move);
+                        planned.push(move);
+                        lineBatches.push({ batchNo: check.batchNo, expiryDate: check.expiryDate, qty });
+                    }
+                    const receivedQty = lineBatches.reduce((s, b) => s + b.qty, 0);
+                    if (receivedQty !== Math.abs(line.qty)) qtyNotes.push(`${line.product}: received ${receivedQty} of ${Math.abs(line.qty)} ordered`);
+                    receivedLines.push({ ...line, batches: lineBatches });
+                }
+
+                const moves = [];
+                for (const p of planned) {
+                    moves.push({ ...p, moveNumber: await generateErpNumber(user.tenantId, 'stockMove'), createdAt: new Date() });
                 }
                 if (moves.length) await db.collection('erp_stock_moves').insertMany(moves);
+                if (settings.batchTracking) update.lineItems = receivedLines;
 
                 /*
                  * POST THE PURCHASE VOUCHER.
@@ -126,10 +179,13 @@ export async function PUT(req, context) {
                     user.username || user.email || user.sub
                 ));
 
+                const batchSummary = settings.batchTracking
+                    ? moves.map(m => `${m.batchNo}${m.expiryDate ? ` exp ${formatExpiry(m.expiryDate)}` : ''} x${m.qty}`).join('; ')
+                    : '';
                 historyPush.push({
                     action: 'stock_received',
                     message: moves.length
-                        ? `Stocked ${moves.length} line item(s) into ${warehouse.name}${unmatched.length ? ` (${unmatched.length} unmatched: ${unmatched.join(', ')})` : ''}`
+                        ? `Stocked ${moves.length} ${settings.batchTracking ? 'batch' : 'line item'}(s) into ${warehouse.name}${unmatched.length ? ` (${unmatched.length} unmatched: ${unmatched.join(', ')})` : ''}${batchSummary ? `. Batches: ${batchSummary}` : ''}${qtyNotes.length ? `. ${qtyNotes.join('; ')}` : ''}`
                         : `No catalog matches found - nothing auto-stocked${unmatched.length ? ` (${unmatched.join(', ')})` : ''}`,
                     at: new Date(),
                     by: user.email,

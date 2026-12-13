@@ -10,8 +10,9 @@ import {
     Building2, MapPin, Palette, FileText,
     ShieldCheck, Sparkles, Users, Upload, Trash2,
     Check, ArrowRight, ExternalLink, KeyRound, Lock,
-    FileCheck2, ShieldAlert
+    FileCheck2, ShieldAlert, PackageCheck
 } from 'lucide-react';
+import { INVENTORY_DEFAULTS, sanitizeInventorySettings } from '@/lib/cloud/inventory/batches';
 import { contact } from '@/config/site';
 
 const INDIAN_STATES = [
@@ -40,6 +41,7 @@ const SECTIONS = [
     { key: 'letterheads', label: 'Letterhead & Layout', icon: FileText, blurb: 'Custom letterhead sheets and PDF document layout options.' },
     { key: 'thresholds', label: 'Approval Limits', icon: ShieldCheck, blurb: 'Financial document approval thresholds for non-admin team members.' },
     { key: 'tax', label: 'Tax Profiles & Rates', icon: FileCheck2, blurb: 'Configure GST rates, HSN codes, and place-of-supply tax profiles.' },
+    { key: 'inventory', label: 'Batches & Expiry', icon: PackageCheck, blurb: 'Batch numbers and expiry dates on every stock movement.' },
     { key: 'appearance', label: 'Appearance', icon: Sparkles, blurb: 'Workspace color theme and navigation icon pack preferences.' },
     { key: 'security', label: 'Logins & Security', icon: Users, blurb: 'Account credentials and workspace authentication management.' },
 ];
@@ -68,8 +70,8 @@ const emptyForm = () => ({
 
 const emptyThresholds = () => ({ po: '', quote: '', invoice: '' });
 
-const formSignature = (f, t) =>
-    JSON.stringify({ f, t }, (k, v) => ((k === 'brandLogo' || k === 'signatoryImage') ? (v ? 'set' : '') : v));
+const formSignature = (f, t, inv) =>
+    JSON.stringify({ f, t, inv }, (k, v) => ((k === 'brandLogo' || k === 'signatoryImage') ? (v ? 'set' : '') : v));
 
 export default function CloudConfigPage() {
     const [loading, setLoading] = useState(true);
@@ -79,6 +81,7 @@ export default function CloudConfigPage() {
 
     const [form, setForm] = useState(emptyForm);
     const [thresholds, setThresholds] = useState(emptyThresholds);
+    const [inventory, setInventory] = useState(() => ({ ...INVENTORY_DEFAULTS }));
     const [tenantInfo, setTenantInfo] = useState(null);
 
     // Password reset state
@@ -86,7 +89,7 @@ export default function CloudConfigPage() {
     const [pwdSaving, setPwdSaving] = useState(false);
     const [pwdErr, setPwdErr] = useState('');
 
-    const currentSig = useMemo(() => formSignature(form, thresholds), [form, thresholds]);
+    const currentSig = useMemo(() => formSignature(form, thresholds, inventory), [form, thresholds, inventory]);
     const isDirty = savedSig !== null && currentSig !== savedSig;
 
     useEffect(() => {
@@ -94,10 +97,12 @@ export default function CloudConfigPage() {
         Promise.all([
             fetch('/api/cloud/tenant-config').then(r => r.ok ? r.json() : null),
             fetch('/api/cloud/erp/config/approval-thresholds').then(r => r.ok ? r.json() : null),
-        ]).then(([cfgData, threshData]) => {
+            fetch('/api/cloud/erp/inventory/settings').then(r => r.ok ? r.json() : null),
+        ]).then(([cfgData, threshData, invData]) => {
             if (!isMounted) return;
             let initialForm = emptyForm();
             let initialThresh = emptyThresholds();
+            const initialInventory = sanitizeInventorySettings(invData?.settings);
 
             if (cfgData?.tenant) {
                 const t = cfgData.tenant;
@@ -135,7 +140,8 @@ export default function CloudConfigPage() {
 
             setForm(initialForm);
             setThresholds(initialThresh);
-            setSavedSig(formSignature(initialForm, initialThresh));
+            setInventory(initialInventory);
+            setSavedSig(formSignature(initialForm, initialThresh, initialInventory));
             setLoading(false);
         }).catch(() => {
             if (isMounted) setLoading(false);
@@ -207,7 +213,7 @@ export default function CloudConfigPage() {
         };
 
         try {
-            const [cfgRes, threshRes] = await Promise.all([
+            const [cfgRes, threshRes, invRes] = await Promise.all([
                 fetch('/api/cloud/tenant-config', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
@@ -217,6 +223,11 @@ export default function CloudConfigPage() {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(thresholds),
+                }),
+                fetch('/api/cloud/erp/inventory/settings', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ settings: inventory }),
                 }),
             ]);
 
@@ -228,8 +239,12 @@ export default function CloudConfigPage() {
                 const errData = await threshRes.json();
                 throw new Error(errData.error || 'Failed to save approval thresholds.');
             }
+            if (!invRes.ok) {
+                const errData = await invRes.json();
+                throw new Error(errData.error || 'Failed to save batch and expiry settings.');
+            }
 
-            setSavedSig(formSignature(form, thresholds));
+            setSavedSig(formSignature(form, thresholds, inventory));
             toast.success('All workspace settings saved successfully!');
         } catch (err) {
             toast.error(err.message || 'Error saving workspace configuration.');
@@ -331,8 +346,28 @@ export default function CloudConfigPage() {
                     </div>
 
                     <div className="vcfg-navgroup">
+                        <div className="vcfg-navheader">Operations</div>
+                        {SECTIONS.slice(6, 7).map(s => {
+                            const Icon = s.icon;
+                            const isActive = activeSection === s.key;
+                            return (
+                                <button
+                                    key={s.key}
+                                    type="button"
+                                    className={`vcfg-navitem ${isActive ? 'is-active' : ''}`}
+                                    onClick={() => setActiveSection(s.key)}
+                                    aria-current={isActive ? 'true' : undefined}
+                                >
+                                    <Icon size={16} aria-hidden="true" />
+                                    <span>{s.label}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    <div className="vcfg-navgroup">
                         <div className="vcfg-navheader">System &amp; Workspace</div>
-                        {SECTIONS.slice(6).map(s => {
+                        {SECTIONS.slice(7).map(s => {
                             const Icon = s.icon;
                             const isActive = activeSection === s.key;
                             return (
@@ -768,6 +803,83 @@ export default function CloudConfigPage() {
                                     <ExternalLink size={15} aria-hidden="true" />
                                 </Link>
                             </div>
+                        </div>
+                    )}
+
+                    {/* Batches & Expiry */}
+                    {activeSection === 'inventory' && (
+                        <div className="vcfg-card">
+                            <h2 className="vcfg-card__title">
+                                <PackageCheck size={18} aria-hidden="true" />
+                                Batches &amp; Expiry
+                            </h2>
+                            <p className="vcfg-card__blurb">
+                                For stock that comes in lots: medicines, medical devices, food, chemicals. Each lot keeps its own count and its own expiry, and stock is issued earliest expiry first.
+                            </p>
+
+                            <div className="vcfg-sub vcfg-sub--first">Tracking</div>
+                            <div className="vcfg-grid">
+                                <div className="vcfg-span">
+                                    <label className="vcfg-check">
+                                        <input
+                                            type="checkbox"
+                                            checked={inventory.batchTracking}
+                                            onChange={e => setInventory(p => sanitizeInventorySettings({ ...p, batchTracking: e.target.checked }))}
+                                        />
+                                        <span>Track batch numbers. Every stock receipt and issue names its batch, and stock is counted per batch.</span>
+                                    </label>
+                                </div>
+                                <div className="vcfg-span">
+                                    <label className="vcfg-check">
+                                        <input
+                                            type="checkbox"
+                                            checked={inventory.expiryTracking}
+                                            disabled={!inventory.batchTracking}
+                                            onChange={e => setInventory(p => sanitizeInventorySettings({ ...p, expiryTracking: e.target.checked }))}
+                                        />
+                                        <span>Track expiry dates. Every batch carries an expiry (month and year is enough), and nearly expired stock is flagged.</span>
+                                    </label>
+                                    {!inventory.batchTracking && <p className="vcfg-hint">Expiry belongs to a batch, so it needs batch numbers turned on.</p>}
+                                </div>
+                            </div>
+
+                            {inventory.expiryTracking && (
+                                <>
+                                    <div className="vcfg-sub">Expiry Rules</div>
+                                    <div className="vcfg-grid">
+                                        <div>
+                                            <label className="vcfg-label" htmlFor="inv-alert-days">Warn this many days before expiry</label>
+                                            <input
+                                                id="inv-alert-days"
+                                                type="number"
+                                                min={1}
+                                                max={730}
+                                                className="vcfg-input"
+                                                value={inventory.expiryAlertDays}
+                                                onChange={e => setInventory(p => ({ ...p, expiryAlertDays: e.target.value }))}
+                                                onBlur={() => setInventory(p => sanitizeInventorySettings(p))}
+                                            />
+                                            <p className="vcfg-hint">Batches inside this window are marked Expiring soon on the Inventory page.</p>
+                                        </div>
+                                        <div className="vcfg-span">
+                                            <label className="vcfg-check">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={inventory.blockExpiredIssue}
+                                                    onChange={e => setInventory(p => ({ ...p, blockExpiredIssue: e.target.checked }))}
+                                                />
+                                                <span>Never issue expired stock. Sales fulfilment and stock-out moves skip expired batches; they can still be written off with an adjustment.</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                </>
+                            )}
+
+                            {inventory.batchTracking && (
+                                <p className="vcfg-hint" style={{ marginTop: 16 }}>
+                                    Stock already on hand without a batch is kept and shown as &quot;No batch&quot;. It is issued after every batch with a date.
+                                </p>
+                            )}
                         </div>
                     )}
 

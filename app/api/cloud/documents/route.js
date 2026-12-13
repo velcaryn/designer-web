@@ -7,6 +7,7 @@ import { computeInvoiceStatus, computeNoteAdjustments } from '@/lib/erpHelpers';
 import { postSalesVoucherFromInvoice } from '@/lib/cloud/accounting/voucherEngine';
 import { buildTaxBlock } from '@/lib/cloud/accounting/tax';
 import { postToLedger } from '@/lib/cloud/accounting/postingBridge';
+import { sanitizeLineBatches } from '@/lib/cloud/inventory/batches';
 
 export const dynamic = 'force-dynamic';
 
@@ -188,6 +189,9 @@ export async function POST(req) {
                 unitPrice: parseFloat(item.unitPrice) || 0,
                 totalPrice: parseFloat(item.totalPrice) || 0,
                 taxRate: parseFloat(item.taxRate) || 0,
+                // Batches issued against this line (from sales fulfilment);
+                // kept through edits so the printed invoice still shows them.
+                ...(sanitizeLineBatches(item.batches) ? { batches: sanitizeLineBatches(item.batches) } : {}),
             })),
             orderReferences: {
                 deliveryNote: String(orderReferences.deliveryNote || '').trim().slice(0, 200),

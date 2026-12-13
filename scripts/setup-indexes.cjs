@@ -85,6 +85,9 @@ async function setupIndexes() {
     await db.collection('erp_warehouses').createIndex({ tenantId: 1 }, { name: 'erp_warehouses_tenantId' });
     await db.collection('erp_stock_moves').createIndex({ tenantId: 1, createdAt: -1 }, { name: 'erp_stock_moves_tenantId_createdAt' });
     await db.collection('erp_stock_moves').createIndex({ tenantId: 1, itemId: 1, warehouseId: 1 }, { name: 'erp_stock_moves_item_warehouse' });
+    // Batch balances and a batch's expiry are looked up per item and batch
+    // (lib/cloud/inventory/stockServer.js).
+    await db.collection('erp_stock_moves').createIndex({ tenantId: 1, itemId: 1, batchNo: 1 }, { name: 'erp_stock_moves_item_batch' });
     console.log('  ✅  erp_warehouses, erp_stock_moves');
 
     await db.collection('erp_expenses').createIndex({ tenantId: 1, createdAt: -1 }, { name: 'erp_expenses_tenantId_createdAt' });

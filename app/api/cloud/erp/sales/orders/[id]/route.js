@@ -4,6 +4,8 @@ import crypto from 'crypto';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { sanitizeStr, sanitizeNum, validateStatusTransition, generateErpNumber } from '@/lib/erpHelpers';
 import { permissionDenied } from '@/lib/permissions';
+import { formatExpiry } from '@/lib/cloud/inventory/batches';
+import { loadInventorySettings, planFulfilment } from '@/lib/cloud/inventory/stockServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -71,37 +73,90 @@ export async function PUT(req, context) {
                 const warehouse = await db.collection('erp_warehouses').findOne({ tenantId: user.tenantId, _id: new ObjectId(warehouseId) });
                 if (!warehouse) return NextResponse.json({ error: 'Warehouse not found.' }, { status: 404 });
 
-                const catalog = await db.collection('tenant_products').find({ tenantId: user.tenantId }).toArray();
-                const byName = new Map(catalog.map(p => [p.name.trim().toLowerCase(), p]));
-
-                const moves = [];
-                const unmatched = [];
-                for (const line of existing.lineItems || []) {
-                    const item = byName.get(String(line.product || '').trim().toLowerCase());
-                    if (!item || !line.qty) { if (line.product) unmatched.push(line.product); continue; }
-                    moves.push({
-                        tenantId: user.tenantId,
-                        moveNumber: await generateErpNumber(user.tenantId, 'stockMove'),
-                        itemId: item.itemId,
-                        warehouseId,
-                        type: 'out',
-                        qty: Math.abs(line.qty),
-                        reference: existing.soNumber,
-                        notes: `Auto-fulfilled from Sales Order ${existing.soNumber}`,
+                /*
+                 * With batch tracking on, each line is issued from batches,
+                 * earliest expiry first (planFulfilment), and the batches are
+                 * written onto the order's lines so the invoice generated from
+                 * it prints them. A line that cannot be covered from unexpired
+                 * stock refuses the whole fulfilment: nothing is deducted.
+                 */
+                const settings = await loadInventorySettings(db, user.tenantId);
+                if (settings.batchTracking) {
+                    const plan = await planFulfilment(db, user.tenantId, existing.lineItems, warehouseId, settings);
+                    if (plan.shortfall) {
+                        const short = plan.lines.filter(l => l.shortfall > 0)
+                            .map(l => `${l.product}: ${l.qty - l.shortfall} of ${l.qty} available${l.expiredQty ? ` (${l.expiredQty} expired)` : ''}`);
+                        return NextResponse.json({ error: `Not enough stock in ${warehouse.name}. ${short.join('; ')}.` }, { status: 400 });
+                    }
+                    const moves = [];
+                    const unmatched = [];
+                    for (const l of plan.lines) {
+                        if (!l.itemId || !l.qty) { if (l.product) unmatched.push(l.product); continue; }
+                        for (const a of l.allocations) {
+                            moves.push({
+                                tenantId: user.tenantId,
+                                moveNumber: await generateErpNumber(user.tenantId, 'stockMove'),
+                                itemId: l.itemId,
+                                warehouseId,
+                                type: 'out',
+                                qty: a.qty,
+                                batchNo: a.batchNo,
+                                expiryDate: a.expiryDate,
+                                reference: existing.soNumber,
+                                notes: `Auto-fulfilled from Sales Order ${existing.soNumber}`,
+                                by: user.email,
+                                createdAt: new Date(),
+                            });
+                        }
+                    }
+                    if (moves.length) await db.collection('erp_stock_moves').insertMany(moves);
+                    update.lineItems = (existing.lineItems || []).map((line, i) => {
+                        const l = plan.lines[i];
+                        return l?.allocations?.length
+                            ? { ...line, batches: l.allocations.map(a => ({ batchNo: a.batchNo, expiryDate: a.expiryDate, qty: a.qty })) }
+                            : line;
+                    });
+                    historyPush.push({
+                        action: 'stock_fulfilled',
+                        message: moves.length
+                            ? `Issued ${moves.length} batch line(s) from ${warehouse.name}: ${moves.map(m => `${m.batchNo || 'no batch'}${m.expiryDate ? ` exp ${formatExpiry(m.expiryDate)}` : ''} x${m.qty}`).join('; ')}${unmatched.length ? ` (${unmatched.length} unmatched: ${unmatched.join(', ')})` : ''}`
+                            : `No catalog matches found - nothing auto-deducted${unmatched.length ? ` (${unmatched.join(', ')})` : ''}`,
+                        at: new Date(),
                         by: user.email,
-                        createdAt: new Date(),
+                    });
+                } else {
+                    const catalog = await db.collection('tenant_products').find({ tenantId: user.tenantId }).toArray();
+                    const byName = new Map(catalog.map(p => [p.name.trim().toLowerCase(), p]));
+
+                    const moves = [];
+                    const unmatched = [];
+                    for (const line of existing.lineItems || []) {
+                        const item = byName.get(String(line.product || '').trim().toLowerCase());
+                        if (!item || !line.qty) { if (line.product) unmatched.push(line.product); continue; }
+                        moves.push({
+                            tenantId: user.tenantId,
+                            moveNumber: await generateErpNumber(user.tenantId, 'stockMove'),
+                            itemId: item.itemId,
+                            warehouseId,
+                            type: 'out',
+                            qty: Math.abs(line.qty),
+                            reference: existing.soNumber,
+                            notes: `Auto-fulfilled from Sales Order ${existing.soNumber}`,
+                            by: user.email,
+                            createdAt: new Date(),
+                        });
+                    }
+                    if (moves.length) await db.collection('erp_stock_moves').insertMany(moves);
+
+                    historyPush.push({
+                        action: 'stock_fulfilled',
+                        message: moves.length
+                            ? `Deducted stock for ${moves.length} line item(s) from ${warehouse.name}${unmatched.length ? ` (${unmatched.length} unmatched: ${unmatched.join(', ')})` : ''}`
+                            : `No catalog matches found - nothing auto-deducted${unmatched.length ? ` (${unmatched.join(', ')})` : ''}`,
+                        at: new Date(),
+                        by: user.email,
                     });
                 }
-                if (moves.length) await db.collection('erp_stock_moves').insertMany(moves);
-
-                historyPush.push({
-                    action: 'stock_fulfilled',
-                    message: moves.length
-                        ? `Deducted stock for ${moves.length} line item(s) from ${warehouse.name}${unmatched.length ? ` (${unmatched.length} unmatched: ${unmatched.join(', ')})` : ''}`
-                        : `No catalog matches found - nothing auto-deducted${unmatched.length ? ` (${unmatched.join(', ')})` : ''}`,
-                    at: new Date(),
-                    by: user.email,
-                });
             }
 
             if (body.status === 'invoiced') {

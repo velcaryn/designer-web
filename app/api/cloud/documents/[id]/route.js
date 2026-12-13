@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { permissionDenied, approvalBlocked } from '@/lib/permissions';
 import { computeInvoiceStatus, computeNoteAdjustments } from '@/lib/erpHelpers';
+import { sanitizeLineBatches } from '@/lib/cloud/inventory/batches';
 
 export const dynamic = 'force-dynamic';
 
@@ -126,6 +127,9 @@ export async function PUT(req, context) {
                 unitPrice: parseFloat(item.unitPrice) || 0,
                 totalPrice: parseFloat(item.totalPrice) || 0,
                 taxRate: parseFloat(item.taxRate) || 0,
+                // Batches issued against this line (from sales fulfilment);
+                // kept through edits so the printed invoice still shows them.
+                ...(sanitizeLineBatches(item.batches) ? { batches: sanitizeLineBatches(item.batches) } : {}),
             }));
         }
         if (body.version !== undefined) update.version = body.version === 'v2' ? 'v2' : 'v1';

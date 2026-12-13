@@ -54,7 +54,8 @@ Indexes: `node --env-file=.env.local scripts/setup-indexes.cjs` (idempotent).
 
 `npm run verify` includes `check:accounting` (the general-ledger guards) and
 `check:entitlements` (plan ceiling enforced before the owner bypass, and the
-module lists in step). Lint turns off `react-hooks/set-state-in-effect` for the
+module lists in step) and `check:batches` (the batch and expiry rules, and that
+every stock writer applies them). Lint turns off `react-hooks/set-state-in-effect` for the
 ERP folders only; see `eslint.config.mjs` for why.
 
 The other scripts are for development data and diagnosis and default to
@@ -64,3 +65,45 @@ The other scripts are for development data and diagnosis and default to
 `run-business-cycle.mjs`, `render-sample-pdf.mjs`, and the browser checks
 `verify-accounting*.mjs` and `snapshot-accounting.mjs` (which expect
 `npm run dev` on port 4000).
+
+## Batch and expiry tracking
+
+For tenants whose stock comes in lots: medicines, medical devices, food,
+chemicals. Two settings per tenant, under Settings, Batches & Expiry, stored
+as `tenants.inventorySettings`:
+
+- `batchTracking`: every stock move names a batch, and stock is counted per
+  item, warehouse and batch.
+- `expiryTracking`: every batch carries an expiry. Needs `batchTracking`.
+- `expiryAlertDays` (default 90) and `blockExpiredIssue` (default on).
+
+**Absent means off.** A tenant with no `inventorySettings` behaves exactly as
+before, so this shipping changed nothing for anyone. New signups whose business
+type is Distribution or Manufacturing get both settings on
+(`lib/cloud/pendingTenant.js`), and the admin approval screen shows them as
+two boxes to change before approving.
+
+**Where the rules live.** `lib/cloud/inventory/batches.js` (pure, no imports)
+holds them; `lib/cloud/inventory/stockServer.js` loads settings and balances.
+Every writer to `erp_stock_moves` goes through the second, and
+`check:batches` fails the build if one does not:
+
+| Writer | With tracking on |
+|---|---|
+| Inventory, Record Stock Move | A receipt needs a batch (and an expiry). An issue with no batch chosen is split across batches, earliest expiry first. A negative adjustment names its batch. |
+| Inventory, Import CSV | Optional `batch` and `expiry` columns; each row checked against the balances plus the rows above it. A bad row is skipped and reported by number. |
+| Purchases, Mark Received | Batch, expiry and quantity per line; a line can arrive as several batches. All lines are checked before anything is written. The received quantity may differ from the ordered one, and the PO history says so. |
+| Sales Orders, Fulfil | Issued earliest expiry first. The dialog previews the batches (`GET .../sales/orders/[id]/allocation`). Any shortfall refuses the whole fulfilment. The batches are written onto the order's lines, copied to the invoice, and printed under each product. |
+
+**Facts worth knowing:**
+
+- An expiry typed as a month (`10/2031`, `2031-10`) is stored as the last day
+  of that month, which is how packs are read.
+- One batch of one item has one expiry, wherever it sits. A second receipt of
+  the same batch inherits it; a different date is refused.
+- Stock received before tracking was on stays, as "No batch", and is issued
+  after every dated batch. Nothing is rewritten when the setting changes.
+- Expired stock is never issued while `blockExpiredIssue` is on, but it can
+  always be written off with a negative adjustment on that batch.
+- Index: `erp_stock_moves_item_batch` in `scripts/setup-indexes.cjs`.
+

@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'react-hot-toast';
+import { defaultInventorySettings, sanitizeInventorySettings } from '@/lib/cloud/inventory/batches';
 
 const BIZ_TYPES = ['Manufacturing', 'Distribution', 'Services', 'Retail', 'Healthcare', 'Other'];
 
@@ -29,7 +30,9 @@ export default function CloudApproveRequestPage({ params }) {
         username: '',
         password: '',
         docPrefix: '',
-        brandColor: '#4A1088'
+        brandColor: '#4A1088',
+        batchTracking: false,
+        expiryTracking: false,
     });
 
     useEffect(() => {
@@ -39,6 +42,11 @@ export default function CloudApproveRequestPage({ params }) {
                 const req = data.tenants?.find(r => r.tenantId === id);
                 if (req) {
                     setRequest(req);
+                    // Signups since batch tracking shipped carry their own
+                    // settings; older ones get the default for their type.
+                    const inv = req.inventorySettings
+                        ? sanitizeInventorySettings(req.inventorySettings)
+                        : defaultInventorySettings(req.businessType);
                     setForm({
                         businessName: req.businessName || '',
                         businessType: req.businessType || 'Manufacturing',
@@ -54,7 +62,9 @@ export default function CloudApproveRequestPage({ params }) {
                         username: (req.tenantId || '').toLowerCase().replace(/[^a-z0-9]/g, '-'),
                         password: '',
                         docPrefix: req.branding?.docPrefix || '',
-                        brandColor: req.branding?.customHexColor || '#4A1088'
+                        brandColor: req.branding?.customHexColor || '#4A1088',
+                        batchTracking: inv.batchTracking,
+                        expiryTracking: inv.expiryTracking,
                     });
                 } else {
                     toast.error('Application request not found');
@@ -66,6 +76,9 @@ export default function CloudApproveRequestPage({ params }) {
     }, [id, router]);
 
     const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
+    // A different business type brings its own stock defaults; either box can
+    // still be changed afterwards.
+    const setBusinessType = v => setForm(p => ({ ...p, businessType: v, ...defaultInventorySettings(v) }));
 
     async function handleApprove(e) {
         e.preventDefault();
@@ -96,7 +109,8 @@ export default function CloudApproveRequestPage({ params }) {
                     ownerName: form.ownerName.trim(),
                     email: form.email.trim(),
                     docPrefix: form.docPrefix.trim(),
-                    brandColor: form.brandColor
+                    brandColor: form.brandColor,
+                    inventorySettings: { batchTracking: form.batchTracking, expiryTracking: form.expiryTracking },
                 })
             });
             const data = await res.json();
@@ -137,7 +151,7 @@ export default function CloudApproveRequestPage({ params }) {
                         </div>
                         <div>
                             <label style={labelStyle}>Business Type</label>
-                            <select style={inputStyle} value={form.businessType} onChange={e => set('businessType', e.target.value)}>
+                            <select style={inputStyle} value={form.businessType} onChange={e => setBusinessType(e.target.value)}>
                                 {BIZ_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
                             </select>
                         </div>
@@ -190,9 +204,23 @@ export default function CloudApproveRequestPage({ params }) {
                     </div>
                 </div>
 
-                {/* Section 3: Credentials Setup */}
+                {/* Section 3: Stock tracking */}
                 <div>
-                    <h3 style={{ fontSize: '13px', color: '#4A1088', fontWeight: 700, textTransform: 'uppercase', marginBottom: '16px', borderBottom: '1px solid #f1f5f9', paddingBottom: '8px', letterSpacing: '0.5px' }}>3. Login Credentials</h3>
+                    <h3 style={{ fontSize: '13px', color: '#4A1088', fontWeight: 700, textTransform: 'uppercase', marginBottom: '16px', borderBottom: '1px solid #f1f5f9', paddingBottom: '8px', letterSpacing: '0.5px' }}>3. Stock Tracking</h3>
+                    <label style={checkRow}>
+                        <input type="checkbox" checked={form.batchTracking} onChange={e => setForm(p => ({ ...p, batchTracking: e.target.checked, expiryTracking: e.target.checked && p.expiryTracking }))} />
+                        <span><strong>Batch numbers</strong>: every receipt and issue of stock names its batch.</span>
+                    </label>
+                    <label style={{ ...checkRow, cursor: form.batchTracking ? 'pointer' : 'not-allowed' }}>
+                        <input type="checkbox" checked={form.expiryTracking} disabled={!form.batchTracking} onChange={e => set('expiryTracking', e.target.checked)} />
+                        <span><strong>Expiry dates</strong>: every batch carries an expiry; stock is issued earliest expiry first.</span>
+                    </label>
+                    <p style={{ fontSize: '12px', color: '#475569', margin: '8px 0 0' }}>On by default for Distribution and Manufacturing. The client can change both later under Settings, Batches &amp; Expiry.</p>
+                </div>
+
+                {/* Section 4: Credentials Setup */}
+                <div>
+                    <h3 style={{ fontSize: '13px', color: '#4A1088', fontWeight: 700, textTransform: 'uppercase', marginBottom: '16px', borderBottom: '1px solid #f1f5f9', paddingBottom: '8px', letterSpacing: '0.5px' }}>4. Login Credentials</h3>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
                         <div>
                             <label style={labelStyle}>Login Username * (lowercase, no spaces)</label>
@@ -218,6 +246,7 @@ export default function CloudApproveRequestPage({ params }) {
     );
 }
 
+const checkRow = { display: 'flex', gap: '10px', alignItems: 'flex-start', fontSize: '13.5px', color: '#0f172a', marginBottom: '10px', cursor: 'pointer' };
 const labelStyle = { display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '4px' };
 // Text colour is explicit: the dark admin theme's reset would otherwise paint
 // white text into these white fields.

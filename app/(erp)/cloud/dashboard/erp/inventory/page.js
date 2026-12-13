@@ -5,8 +5,17 @@ import toast from 'react-hot-toast';
 import { SkeletonPage } from '@/components/ui/skeleton';
 import CsvImportButton from '@/components/cloud-app/CsvImportButton';
 import { Pencil, Trash2, X } from 'lucide-react';
+import { NO_BATCH, formatExpiry, parseExpiry } from '@/lib/cloud/inventory/batches';
 
 const MOVE_TYPE_LABELS = { in: '📥 Stock In', out: '📤 Stock Out', adjustment: '⚖️ Adjustment' };
+const EXPIRY_BADGE = {
+    expired: { label: 'Expired', bg: 'var(--status-danger-bg)', text: '#991b1b' },
+    expiring: { label: 'Expiring soon', bg: '#fef3c7', text: '#92400e' },
+    ok: { label: 'OK', bg: '#ecfdf5', text: '#065f46' },
+};
+
+const emptyMove = () => ({ itemId: '', warehouseId: '', type: 'in', qty: '', batchNo: '', expiry: '', reference: '', notes: '' });
+
 const MOVE_TYPE_ALIASES = {
     in: 'in', stockin: 'in', 'stock in': 'in', receipt: 'in', purchase: 'in',
     out: 'out', stockout: 'out', 'stock out': 'out', sale: 'out', consumption: 'out',
@@ -28,13 +37,17 @@ export default function InventoryPage() {
     const [items, setItems] = useState([]);
     const [stockLevels, setStockLevels] = useState([]);
     const [recentMoves, setRecentMoves] = useState([]);
+    const [settings, setSettings] = useState({ batchTracking: false, expiryTracking: false });
+    const [batchLevels, setBatchLevels] = useState([]);
+    const [expirySummary, setExpirySummary] = useState({ expired: 0, expiring: 0, alertDays: 90 });
+    const [batchFilter, setBatchFilter] = useState('all');
 
     const [showWarehouseForm, setShowWarehouseForm] = useState(false);
     const [editWarehouseId, setEditWarehouseId] = useState(null);
     const [warehouseForm, setWarehouseForm] = useState({ name: '', address: '', isDefault: false });
 
     const [showMoveForm, setShowMoveForm] = useState(false);
-    const [moveForm, setMoveForm] = useState({ itemId: '', warehouseId: '', type: 'in', qty: '', reference: '', notes: '' });
+    const [moveForm, setMoveForm] = useState(emptyMove);
 
     // CSV import state
     const fileInputRef = useRef(null);
@@ -53,6 +66,9 @@ export default function InventoryPage() {
             setItems(itemsRes.items || []);
             setStockLevels(stockRes.stockLevels || []);
             setRecentMoves(stockRes.recentMoves || []);
+            setSettings(stockRes.settings || { batchTracking: false, expiryTracking: false });
+            setBatchLevels(stockRes.batchLevels || []);
+            setExpirySummary(stockRes.expirySummary || { expired: 0, expiring: 0, alertDays: 90 });
         } catch {
             toast.error('Failed to load inventory data');
         } finally {
@@ -114,6 +130,8 @@ export default function InventoryPage() {
         if (!moveForm.itemId) return toast.error('Select an item.');
         if (!moveForm.warehouseId) return toast.error('Select a warehouse.');
         if (!moveForm.qty || Number(moveForm.qty) === 0) return toast.error('Enter a non-zero quantity.');
+        if (settings.batchTracking && isIncoming && !moveForm.batchNo.trim()) return toast.error('Enter the batch number.');
+        if (settings.expiryTracking && isIncoming && !moveForm.expiry && !knownExpiry) return toast.error('Enter the expiry month for this batch.');
         try {
             const res = await fetch('/api/cloud/erp/inventory/stock', {
                 method: 'POST',
@@ -122,12 +140,26 @@ export default function InventoryPage() {
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error);
-            toast.success(`Stock move ${data.moveNumber} recorded!`);
+            toast.success(data.moves?.length > 1
+                ? `Issued from ${data.moves.length} batches: ${data.moves.map(m => `${m.batchNo || 'no batch'} x${m.qty}`).join(', ')}`
+                : `Stock move ${data.moveNumber} recorded!`);
             setShowMoveForm(false);
-            setMoveForm({ itemId: '', warehouseId: '', type: 'in', qty: '', reference: '', notes: '' });
+            setMoveForm(emptyMove());
             loadAll();
         } catch (err) { toast.error(err.message || 'Failed to record stock move.'); }
     }
+
+    // Batches of the chosen item in the chosen warehouse, for issuing from.
+    const isIncoming = moveForm.type === 'in' || (moveForm.type === 'adjustment' && Number(moveForm.qty) > 0);
+    const batchesHere = batchLevels.filter(b => b.itemId === moveForm.itemId && b.warehouseId === moveForm.warehouseId && b.qty > 0);
+    // Receiving more of a batch already on record: its expiry is known, so the
+    // field fills itself and a different date is refused by the server.
+    const knownExpiry = (() => {
+        const no = moveForm.batchNo.trim().toUpperCase();
+        if (!no) return null;
+        return batchLevels.find(b => b.itemId === moveForm.itemId && b.batchNo === no && b.expiryDate)?.expiryDate || null;
+    })();
+    const visibleBatches = batchFilter === 'all' ? batchLevels : batchLevels.filter(b => b.status === batchFilter && b.qty > 0);
 
     // ─── CSV Import ─────────────────────────────────────────────────────────
     function resolveItem(nameOrSku) {
@@ -158,6 +190,8 @@ export default function InventoryPage() {
                     const rawQty = getValueCaseInsensitive(row, ['qty', 'quantity']);
                     const reference = getValueCaseInsensitive(row, ['reference', 'ref', 'ref no', 'reference no']);
                     const notes = getValueCaseInsensitive(row, ['notes', 'note', 'remarks']);
+                    const batchNo = String(getValueCaseInsensitive(row, ['batch', 'batch no', 'batch number', 'lot', 'lot no'])).trim();
+                    const expiry = String(getValueCaseInsensitive(row, ['expiry', 'exp', 'expiry date', 'exp date'])).trim();
 
                     const matchedItem = resolveItem(itemText);
                     const matchedWarehouse = resolveWarehouse(warehouseText);
@@ -170,10 +204,14 @@ export default function InventoryPage() {
                     if (!type) errors.push(`Type "${rawType}" must be in/out/adjustment`);
                     if (!Number.isFinite(qty) || qty === 0) errors.push('Quantity must be non-zero');
                     if (type && type !== 'adjustment' && qty < 0) errors.push('Quantity must be positive for in/out');
+                    const incoming = type === 'in' || (type === 'adjustment' && qty > 0);
+                    if (settings.batchTracking && incoming && !batchNo) errors.push('Batch is required');
+                    if (settings.batchTracking && type === 'adjustment' && qty < 0 && !batchNo) errors.push('Batch is required for a negative adjustment');
+                    if (expiry && !parseExpiry(expiry)) errors.push(`Expiry "${expiry}" is not MM/YYYY`);
 
                     return {
                         itemText, warehouseText, type: type || rawType, qty,
-                        reference, notes,
+                        reference, notes, batchNo, expiry,
                         itemId: matchedItem?.itemId || null,
                         itemName: matchedItem?.name || null,
                         warehouseId: matchedWarehouse?._id || null,
@@ -205,6 +243,7 @@ export default function InventoryPage() {
             const data = await res.json();
             if (!res.ok) throw new Error(data.error);
             toast.success(`Imported ${data.count} stock move${data.count === 1 ? '' : 's'}!${data.skipped ? ` (${data.skipped} skipped)` : ''}`);
+            if (data.rejected?.length) toast.error(`Skipped: ${data.rejected.slice(0, 3).map(r => `row ${r.row}: ${r.error}`).join(' ')}`, { duration: 8000 });
             setShowCsvPreview(false);
             setCsvRows([]);
             if (fileInputRef.current) fileInputRef.current.value = '';
@@ -236,8 +275,10 @@ export default function InventoryPage() {
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                     <button onClick={openNewWarehouse} style={btnSecondary}>+ Warehouse</button>
                     <CsvImportButton
-                        columns={['item', 'warehouse', 'type', 'qty', 'reference', 'notes']}
-                        sampleRow={{ item: 'Surgical Gloves (Box of 100)', warehouse: 'Main Warehouse', type: 'in', qty: 50, reference: 'PO-1024', notes: 'Initial stock' }}
+                        columns={settings.batchTracking ? ['item', 'warehouse', 'type', 'qty', 'batch', 'expiry', 'reference', 'notes'] : ['item', 'warehouse', 'type', 'qty', 'reference', 'notes']}
+                        sampleRow={settings.batchTracking
+                            ? { item: 'Surgical Gloves (Box of 100)', warehouse: 'Main Warehouse', type: 'in', qty: 50, batch: 'SG24A11', expiry: '10/2028', reference: 'PO-1024', notes: 'Initial stock' }
+                            : { item: 'Surgical Gloves (Box of 100)', warehouse: 'Main Warehouse', type: 'in', qty: 50, reference: 'PO-1024', notes: 'Initial stock' }}
                         filename="stock-moves-sample.csv"
                         onFile={handleCsvUpload}
                         disabled={!warehouses.length || !items.length}
@@ -250,6 +291,18 @@ export default function InventoryPage() {
                 <div className="erp-empty-state" style={{ marginBottom: 20 }}>
                     {!warehouses.length && <p>Add a warehouse to start tracking stock.</p>}
                     {!items.length && <p>Add items under <strong>Items</strong> before recording stock moves.</p>}
+                </div>
+            )}
+
+            {settings.expiryTracking && (expirySummary.expired > 0 || expirySummary.expiring > 0) && (
+                <div role="status" style={{ marginBottom: 20, padding: '12px 16px', borderRadius: 12, border: '1px solid #fcd34d', background: '#fffbeb', color: '#78350f', fontSize: 13.5, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <strong>Expiry watch:</strong>
+                    {expirySummary.expired > 0 && (
+                        <button type="button" onClick={() => setBatchFilter('expired')} style={linkBtn}>{expirySummary.expired} batch{expirySummary.expired === 1 ? '' : 'es'} expired</button>
+                    )}
+                    {expirySummary.expiring > 0 && (
+                        <button type="button" onClick={() => setBatchFilter('expiring')} style={linkBtn}>{expirySummary.expiring} expiring within {expirySummary.alertDays} days</button>
+                    )}
                 </div>
             )}
 
@@ -278,6 +331,63 @@ export default function InventoryPage() {
                     </div>
                 )}
             </section>
+
+            {/* Stock by batch */}
+            {settings.batchTracking && (
+                <section style={{ marginBottom: 24 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+                        <h2 style={{ ...sectionHeading, marginBottom: 0 }}>Stock by Batch</h2>
+                        {settings.expiryTracking && (
+                            <select value={batchFilter} onChange={e => setBatchFilter(e.target.value)} aria-label="Filter batches by expiry" style={filterSelect}>
+                                <option value="all">All batches</option>
+                                <option value="expiring">Expiring soon</option>
+                                <option value="expired">Expired</option>
+                            </select>
+                        )}
+                    </div>
+                    <div style={{ overflowX: 'auto', background: 'var(--bg-white)', borderRadius: 12, border: '1px solid var(--border)' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5, minWidth: 680 }}>
+                            <thead>
+                                <tr style={{ background: 'var(--surface-sunken)' }}>
+                                    <th style={thStyle}>Item</th>
+                                    <th style={thStyle}>Batch</th>
+                                    {settings.expiryTracking && <th style={thStyle}>Expiry</th>}
+                                    <th style={thStyle}>Warehouse</th>
+                                    <th style={{ ...thStyle, textAlign: 'right' }}>Qty</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {visibleBatches.length === 0 && (
+                                    <tr><td colSpan={settings.expiryTracking ? 5 : 4} style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted)' }}>
+                                        {batchFilter === 'all' ? 'No batches on hand yet. Receive a purchase order or record a stock-in move.' : 'No batches in this group.'}
+                                    </td></tr>
+                                )}
+                                {visibleBatches.map(b => {
+                                    const badge = EXPIRY_BADGE[b.status];
+                                    return (
+                                        <tr key={`${b.itemId}-${b.warehouseId}-${b.batchNo || 'none'}`} style={{ borderBottom: '1px solid var(--border)' }}>
+                                            <td style={tdStyle}>{b.itemName}{b.sku ? <span style={{ color: 'var(--text-muted)', fontSize: 12 }}> ({b.sku})</span> : null}</td>
+                                            <td style={tdStyle}>{b.batchNo ? <code style={codeChip}>{b.batchNo}</code> : <span style={{ color: 'var(--text-muted)' }}>No batch</span>}</td>
+                                            {settings.expiryTracking && (
+                                                <td style={tdStyle}>
+                                                    {b.expiryDate ? formatExpiry(b.expiryDate) : '-'}
+                                                    {badge && (
+                                                        <span style={{ marginLeft: 8, padding: '2px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: badge.bg, color: badge.text }}>
+                                                            {b.status === 'expiring' ? `${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left` : badge.label}
+                                                        </span>
+                                                    )}
+                                                </td>
+                                            )}
+                                            <td style={tdStyle}>{b.warehouseName}</td>
+                                            <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: b.qty < 0 ? '#dc2626' : 'var(--secondary-color)' }}>{b.qty} {b.unit}</td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            )}
 
             {/* Stock Levels */}
             <section style={{ marginBottom: 24 }}>
@@ -322,13 +432,14 @@ export default function InventoryPage() {
                                 <th style={thStyle}>Item</th>
                                 <th style={thStyle}>Warehouse</th>
                                 <th style={thStyle}>Type</th>
+                                {settings.batchTracking && <th style={thStyle}>Batch</th>}
                                 <th style={{ ...thStyle, textAlign: 'right' }}>Qty</th>
                                 <th style={thStyle}>Reference</th>
                             </tr>
                         </thead>
                         <tbody>
                             {recentMoves.length === 0 && (
-                                <tr><td colSpan={6} style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted)' }}>No stock moves recorded yet.</td></tr>
+                                <tr><td colSpan={settings.batchTracking ? 7 : 6} style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted)' }}>No stock moves recorded yet.</td></tr>
                             )}
                             {recentMoves.map(m => (
                                 <tr key={m._id} style={{ borderBottom: '1px solid var(--border)' }}>
@@ -336,6 +447,12 @@ export default function InventoryPage() {
                                     <td style={tdStyle}>{m.itemName}</td>
                                     <td style={tdStyle}>{m.warehouseName}</td>
                                     <td style={tdStyle}>{MOVE_TYPE_LABELS[m.type] || m.type}</td>
+                                    {settings.batchTracking && (
+                                        <td style={tdStyle}>
+                                            {m.batchNo || '-'}
+                                            {m.expiryDate ? <span style={{ color: 'var(--text-muted)', fontSize: 12 }}> exp {formatExpiry(m.expiryDate)}</span> : null}
+                                        </td>
+                                    )}
                                     <td style={{ ...tdStyle, textAlign: 'right' }}>{m.qty}</td>
                                     <td style={tdStyle}>
                                         {m.linkedDocId ? (
@@ -407,21 +524,21 @@ export default function InventoryPage() {
                                 <div className="erp-form-grid">
                                     <label className="erp-form-field">
                                         <span>Item *</span>
-                                        <select value={moveForm.itemId} onChange={e => setMoveForm(p => ({ ...p, itemId: e.target.value }))}>
+                                        <select value={moveForm.itemId} onChange={e => setMoveForm(p => ({ ...p, itemId: e.target.value, batchNo: '', expiry: '' }))}>
                                             <option value="">Select item…</option>
                                             {items.map(i => <option key={i.itemId} value={i.itemId}>{i.name} {i.sku ? `(${i.sku})` : ''}</option>)}
                                         </select>
                                     </label>
                                     <label className="erp-form-field">
                                         <span>Warehouse *</span>
-                                        <select value={moveForm.warehouseId} onChange={e => setMoveForm(p => ({ ...p, warehouseId: e.target.value }))}>
+                                        <select value={moveForm.warehouseId} onChange={e => setMoveForm(p => ({ ...p, warehouseId: e.target.value, batchNo: p.type === 'in' ? p.batchNo : '' }))}>
                                             <option value="">Select warehouse…</option>
                                             {warehouses.map(w => <option key={w._id} value={w._id}>{w.name}</option>)}
                                         </select>
                                     </label>
                                     <label className="erp-form-field">
                                         <span>Move Type *</span>
-                                        <select value={moveForm.type} onChange={e => setMoveForm(p => ({ ...p, type: e.target.value }))}>
+                                        <select value={moveForm.type} onChange={e => setMoveForm(p => ({ ...p, type: e.target.value, batchNo: '', expiry: '' }))}>
                                             <option value="in">📥 Stock In</option>
                                             <option value="out">📤 Stock Out</option>
                                             <option value="adjustment">⚖️ Adjustment (+/-)</option>
@@ -432,6 +549,46 @@ export default function InventoryPage() {
                                         <input type="number" onFocus={(e) => e.target.select()} step="any" value={moveForm.qty} onChange={e => setMoveForm(p => ({ ...p, qty: e.target.value }))} placeholder={moveForm.type === 'adjustment' ? 'e.g. -5 or 5' : 'e.g. 10'} />
                                     </label>
                                 </div>
+                                {settings.batchTracking && isIncoming && (
+                                    <div className="erp-form-grid" style={{ marginTop: 12 }}>
+                                        <label className="erp-form-field">
+                                            <span>Batch No *</span>
+                                            <input
+                                                value={moveForm.batchNo}
+                                                onChange={e => setMoveForm(p => ({ ...p, batchNo: e.target.value.toUpperCase() }))}
+                                                placeholder="As printed on the pack"
+                                                autoComplete="off"
+                                            />
+                                        </label>
+                                        {settings.expiryTracking && (
+                                            <label className="erp-form-field">
+                                                <span>Expiry {knownExpiry ? '' : '*'}</span>
+                                                {knownExpiry ? (
+                                                    <input value={`${formatExpiry(knownExpiry)} (on record for this batch)`} readOnly />
+                                                ) : (
+                                                    <input type="month" value={moveForm.expiry} onChange={e => setMoveForm(p => ({ ...p, expiry: e.target.value }))} />
+                                                )}
+                                            </label>
+                                        )}
+                                    </div>
+                                )}
+                                {settings.batchTracking && !isIncoming && (
+                                    <label className="erp-form-field" style={{ marginTop: 12 }}>
+                                        <span>Batch</span>
+                                        <select value={moveForm.batchNo} onChange={e => setMoveForm(p => ({ ...p, batchNo: e.target.value }))}>
+                                            {moveForm.type === 'out' && <option value="">Automatic: earliest expiry first</option>}
+                                            {moveForm.type === 'adjustment' && <option value="">Select batch…</option>}
+                                            {batchesHere.map(b => (
+                                                <option key={b.batchNo || NO_BATCH} value={b.batchNo || NO_BATCH}>
+                                                    {b.batchNo || 'No batch'}{b.expiryDate ? `, exp ${formatExpiry(b.expiryDate)}` : ''}{b.status === 'expired' ? ' (expired)' : ''}: {b.qty} on hand
+                                                </option>
+                                            ))}
+                                        </select>
+                                        {moveForm.itemId && moveForm.warehouseId && batchesHere.length === 0 && (
+                                            <span style={{ fontSize: 12, color: '#b91c1c', textTransform: 'none', letterSpacing: 0, fontWeight: 500 }}>Nothing on hand for this item in this warehouse.</span>
+                                        )}
+                                    </label>
+                                )}
                                 <label className="erp-form-field" style={{ marginTop: 12 }}>
                                     <span>Reference (PO #, Invoice #, etc.)</span>
                                     <input value={moveForm.reference} onChange={e => setMoveForm(p => ({ ...p, reference: e.target.value }))} />
@@ -466,6 +623,7 @@ export default function InventoryPage() {
                                         <th style={{ padding: 8, textAlign: 'left' }}>Warehouse</th>
                                         <th style={{ padding: 8, textAlign: 'center' }}>Type</th>
                                         <th style={{ padding: 8, textAlign: 'right' }}>Qty</th>
+                                        {settings.batchTracking && <th style={{ padding: 8, textAlign: 'left' }}>Batch</th>}
                                         <th style={{ padding: 8, textAlign: 'left' }}>Status</th>
                                     </tr>
                                 </thead>
@@ -476,6 +634,9 @@ export default function InventoryPage() {
                                             <td style={{ padding: 8 }}>{row.warehouseName || row.warehouseText}</td>
                                             <td style={{ padding: 8, textAlign: 'center' }}>{MOVE_TYPE_LABELS[row.type] || row.type}</td>
                                             <td style={{ padding: 8, textAlign: 'right' }}>{row.qty}</td>
+                                            {settings.batchTracking && (
+                                                <td style={{ padding: 8 }}>{row.batchNo || (row.type === 'out' ? 'Auto' : '-')}{row.expiry ? ` exp ${formatExpiry(parseExpiry(row.expiry)) || row.expiry}` : ''}</td>
+                                            )}
                                             <td style={{ padding: 8, color: row.valid ? '#166534' : '#991b1b', fontSize: 12 }}>
                                                 {row.valid ? '✓ Ready' : row.errors.join('; ')}
                                             </td>
@@ -576,6 +737,10 @@ export default function InventoryPage() {
 
 const btnPrimary = { padding: '10px 18px', background: 'var(--primary-color)', color: 'var(--text-on-accent)', border: 'none', borderRadius: 8, fontWeight: 700, cursor: 'pointer', fontSize: 13, minHeight: 40, fontFamily: 'inherit' };
 const btnSecondary = { padding: '10px 18px', background: 'var(--bg-light)', color: 'var(--primary-color)', border: '1.5px solid #cbd5e1', borderRadius: 8, fontWeight: 600, cursor: 'pointer', fontSize: 13, minHeight: 40, fontFamily: 'inherit' };
+const linkBtn = { background: 'none', border: 'none', padding: 0, color: '#78350f', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', fontSize: 13.5, fontFamily: 'inherit', minHeight: 32 };
+const filterSelect = { border: '1.5px solid #e2e0ea', borderRadius: 8, padding: '8px 12px', fontSize: 13, fontFamily: 'inherit', background: 'var(--surface)', minHeight: 40 };
+// Theme tokens, not fixed colours: the batch number must stay readable on the dark themes.
+const codeChip = { background: 'var(--surface-sunken)', border: '1px solid var(--border)', padding: '2px 8px', borderRadius: 4, fontSize: 12, color: 'var(--text-main)' };
 const sectionHeading = { fontSize: 15, fontWeight: 800, color: 'var(--secondary-color)', marginBottom: 12 };
 const thStyle = { padding: '12px 14px', textAlign: 'left', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--secondary-color)', borderBottom: '2px solid var(--border)' };
 const tdStyle = { padding: '12px 14px', color: 'var(--text-main)' };

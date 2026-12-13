@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import { SkeletonPage } from '@/components/ui/skeleton';
 import { Check, Trash2, X } from 'lucide-react';
+import { formatExpiry } from '@/lib/cloud/inventory/batches';
 
 const STATUS_COLORS = {
     draft: { bg: '#f0f0f0', text: '#6b7280', label: 'Draft' },
@@ -61,6 +62,10 @@ export default function SalesOrdersPage() {
     const [newExpectedDate, setNewExpectedDate] = useState('');
     const [fulfillOrder, setFulfillOrder] = useState(null);
     const [fulfillWarehouseId, setFulfillWarehouseId] = useState('');
+    // The batches fulfilment would issue (only when the tenant tracks batches).
+    const [allocation, setAllocation] = useState(null);
+    const [allocationLoading, setAllocationLoading] = useState(false);
+    const [fulfilling, setFulfilling] = useState(false);
     const selectedQuote = quotes.find(q => q._id === selectedQuoteId) || null;
 
     const loadData = useCallback(async () => {
@@ -156,15 +161,46 @@ export default function SalesOrdersPage() {
         } catch (err) { toast.error(err.message || 'Failed to update expected date.'); }
     }
 
+    async function loadAllocation(order, warehouseId) {
+        setAllocation(null);
+        if (!order || !warehouseId) return;
+        setAllocationLoading(true);
+        try {
+            const res = await fetch(`/api/cloud/erp/sales/orders/${order._id}/allocation?warehouseId=${encodeURIComponent(warehouseId)}`);
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error);
+            setAllocation(data.settings?.batchTracking ? data : null);
+        } catch (err) {
+            toast.error(err.message || 'Could not check batch stock.');
+        } finally {
+            setAllocationLoading(false);
+        }
+    }
+
     function openFulfillModal(order) {
+        const warehouseId = (warehouses.find(w => w.isDefault) || warehouses[0])?._id || '';
         setFulfillOrder(order);
-        setFulfillWarehouseId(warehouses[0]?._id || '');
+        setFulfillWarehouseId(warehouseId);
+        loadAllocation(order, warehouseId);
+    }
+
+    function changeFulfillWarehouse(warehouseId) {
+        setFulfillWarehouseId(warehouseId);
+        loadAllocation(fulfillOrder, warehouseId);
     }
 
     async function confirmFulfill() {
         if (!fulfillWarehouseId) return toast.error('Select a warehouse to fulfill from.');
-        await handleStatusChange(fulfillOrder._id, 'fulfilled', { warehouseId: fulfillWarehouseId });
-        setFulfillOrder(null);
+        setFulfilling(true);
+        try {
+            await handleStatusChange(fulfillOrder._id, 'fulfilled', { warehouseId: fulfillWarehouseId });
+            setFulfillOrder(null);
+            setAllocation(null);
+        } catch {
+            // handleStatusChange has already shown the reason; keep the dialog open.
+        } finally {
+            setFulfilling(false);
+        }
     }
 
     if (loading) {
@@ -318,20 +354,61 @@ export default function SalesOrdersPage() {
 
             {fulfillOrder && (
                 <div style={overlayStyle} onClick={() => setFulfillOrder(null)}>
-                    <div style={modalStyle} onClick={e => e.stopPropagation()}>
+                    <div style={allocation ? { ...modalStyle, maxWidth: 640, maxHeight: '88dvh', overflowY: 'auto' } : modalStyle} onClick={e => e.stopPropagation()}>
                         <h2 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 800, color: 'var(--secondary-color)' }}>Fulfill {fulfillOrder.soNumber}</h2>
                         <p style={{ fontSize: 13, color: '#6c757d', marginTop: 0 }}>Line items matching your Items catalog (by name) will be auto-deducted from the selected warehouse.</p>
                         <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                             <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary-color)', textTransform: 'uppercase' }}>Fulfill From Warehouse *</span>
-                            <select value={fulfillWarehouseId} onChange={e => setFulfillWarehouseId(e.target.value)} style={selectStyle}>
+                            <select value={fulfillWarehouseId} onChange={e => changeFulfillWarehouse(e.target.value)} style={selectStyle}>
                                 <option value="">- Select warehouse -</option>
                                 {warehouses.map(w => <option key={w._id} value={w._id}>{w.name}</option>)}
                             </select>
                             {warehouses.length === 0 && <span style={{ fontSize: 11, color: '#dc2626' }}>No warehouses yet - add one under Inventory first.</span>}
                         </label>
+
+                        {allocationLoading && <p style={{ fontSize: 13, color: '#6c757d', margin: '16px 0 0' }}>Checking batches…</p>}
+                        {allocation && (
+                            <div style={{ marginTop: 16 }}>
+                                <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--secondary-color)', marginBottom: 6 }}>Batches to issue (earliest expiry first)</div>
+                                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                                    <thead>
+                                        <tr style={{ background: 'var(--surface-sunken)' }}>
+                                            <th style={{ ...thStyle, padding: '8px 10px' }}>Item</th>
+                                            <th style={{ ...thStyle, padding: '8px 10px' }}>Batch</th>
+                                            <th style={{ ...thStyle, padding: '8px 10px', textAlign: 'right' }}>Qty</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {allocation.lines.map(l => (
+                                            <tr key={l.index} style={{ borderBottom: '1px solid var(--border)', verticalAlign: 'top' }}>
+                                                <td style={{ ...tdStyle, padding: '8px 10px' }}>{l.product}</td>
+                                                <td style={{ ...tdStyle, padding: '8px 10px' }}>
+                                                    {!l.itemId && <span style={{ color: '#6c757d' }}>Not in Items, not deducted</span>}
+                                                    {l.allocations.map((a, k) => (
+                                                        <div key={k}>{a.batchNo || 'No batch'}{a.expiryDate ? `, exp ${formatExpiry(a.expiryDate)}` : ''}{l.allocations.length > 1 ? ` (${a.qty})` : ''}</div>
+                                                    ))}
+                                                    {l.shortfall > 0 && (
+                                                        <div style={{ color: '#b91c1c', fontWeight: 600 }}>
+                                                            Short by {l.shortfall}{l.expiredQty > 0 ? ` (${l.expiredQty} on hand is expired)` : ''}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                                <td style={{ ...tdStyle, padding: '8px 10px', textAlign: 'right' }}>{l.qty}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                                {allocation.shortfall && (
+                                    <p style={{ fontSize: 12.5, color: '#b91c1c', margin: '10px 0 0' }}>
+                                        Not enough unexpired stock in this warehouse. Receive more, or choose another warehouse.
+                                    </p>
+                                )}
+                            </div>
+                        )}
+
                         <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end', marginTop: 20 }}>
                             <button onClick={() => setFulfillOrder(null)} style={btnSecondary}>Cancel</button>
-                            <button onClick={confirmFulfill} style={btnPrimary}><Check size={14} aria-hidden="true" /> Confirm Fulfilled</button>
+                            <button onClick={confirmFulfill} disabled={fulfilling || allocationLoading || !!allocation?.shortfall} style={btnPrimary}><Check size={14} aria-hidden="true" /> {fulfilling ? 'Fulfilling…' : 'Confirm Fulfilled'}</button>
                         </div>
                     </div>
                 </div>

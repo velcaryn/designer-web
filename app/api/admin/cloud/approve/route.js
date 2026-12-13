@@ -5,6 +5,7 @@ import { ALLOWED_ADMIN_EMAILS } from '@/lib/auth';
 import { getCloudDb, safeCloudError } from '@/lib/cloudAuth';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
+import { sanitizeInventorySettings } from '@/lib/cloud/inventory/batches';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,6 +59,9 @@ export async function POST(req) {
                     'contact.email': finalEmail.toLowerCase(),
                     'branding.docPrefix': finalPrefix.toUpperCase(),
                     'branding.customHexColor': finalColor,
+                    // Batch and expiry tracking, as ticked on the approval
+                    // screen. Left as it was when the screen sent nothing.
+                    ...(body.inventorySettings ? { inventorySettings: sanitizeInventorySettings(body.inventorySettings) } : {}),
                     updatedAt: new Date(),
                 }
             }

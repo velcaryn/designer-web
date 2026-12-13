@@ -5,6 +5,7 @@ import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { SkeletonPage } from '@/components/ui/skeleton';
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { normalizeBatchNo } from '@/lib/cloud/inventory/batches';
 
 const STATUS_COLORS = {
     draft: { bg: '#f0f0f0', text: '#6b7280', label: 'Draft' },
@@ -26,6 +27,10 @@ export default function PurchasesPage() {
     const [warehouses, setWarehouses] = useState([]);
     const [receivingOrder, setReceivingOrder] = useState(null);
     const [receiveWarehouseId, setReceiveWarehouseId] = useState('');
+    const [stockSettings, setStockSettings] = useState({ batchTracking: false, expiryTracking: false });
+    const [catalogNames, setCatalogNames] = useState(null); // Set of lower-cased item names, or null if unreadable
+    const [receiptRows, setReceiptRows] = useState({}); // lineIndex -> [{ batchNo, expiry, qty }]
+    const [receiving, setReceiving] = useState(false);
 
     const [form, setForm] = useState({
         vendorId: '', notes: '', expectedDate: '', shippingAddress: '',
@@ -34,14 +39,20 @@ export default function PurchasesPage() {
 
     const loadData = useCallback(async () => {
         try {
-            const [ordersRes, vendorsRes, warehousesRes] = await Promise.all([
+            const [ordersRes, vendorsRes, warehousesRes, settingsRes, itemsRes] = await Promise.all([
                 fetch(`/api/cloud/erp/purchases/orders${statusFilter ? `?status=${statusFilter}` : ''}`).then(r => r.json()),
                 fetch('/api/cloud/erp/purchases/vendors').then(r => r.json()),
                 fetch('/api/cloud/erp/inventory/warehouses').then(r => r.json()),
+                fetch('/api/cloud/erp/inventory/settings').then(r => (r.ok ? r.json() : null)).catch(() => null),
+                // Only to show which lines will be stocked. A user without the
+                // Items module still receives; the server does the matching.
+                fetch('/api/cloud/items').then(r => (r.ok ? r.json() : null)).catch(() => null),
             ]);
             setOrders(ordersRes.orders || []);
             setVendors(vendorsRes.vendors || []);
             setWarehouses(warehousesRes.warehouses || []);
+            if (settingsRes?.settings) setStockSettings(settingsRes.settings);
+            setCatalogNames(itemsRes?.items ? new Set(itemsRes.items.map(i => String(i.name || '').trim().toLowerCase())) : null);
         } catch { toast.error('Failed to load data'); }
         finally { setLoading(false); }
     }, [statusFilter]);
@@ -121,18 +132,53 @@ export default function PurchasesPage() {
             if (!res.ok) throw new Error(data.error);
             toast.success(`Status → ${newStatus}`);
             loadData();
-        } catch (err) { toast.error(err.message); }
+            return true;
+        } catch (err) { toast.error(err.message); return false; }
     }
 
     function openReceiveModal(order) {
         setReceivingOrder(order);
-        setReceiveWarehouseId(warehouses[0]?._id || '');
+        setReceiveWarehouseId((warehouses.find(w => w.isDefault) || warehouses[0])?._id || '');
+        const rows = {};
+        (order.lineItems || []).forEach((line, i) => { rows[i] = [{ batchNo: '', expiry: '', qty: line.qty }]; });
+        setReceiptRows(rows);
+    }
+
+    // A line is stocked only if its product matches an Items entry by name.
+    // When the catalog could not be read, every line is treated as stocked.
+    const lineIsStocked = line => !catalogNames || catalogNames.has(String(line.product || '').trim().toLowerCase());
+
+    function updateReceiptRow(lineIndex, rowIndex, field, value) {
+        setReceiptRows(prev => ({
+            ...prev,
+            [lineIndex]: prev[lineIndex].map((r, i) => (i === rowIndex ? { ...r, [field]: value } : r)),
+        }));
+    }
+    function addReceiptRow(lineIndex) {
+        setReceiptRows(prev => ({ ...prev, [lineIndex]: [...prev[lineIndex], { batchNo: '', expiry: '', qty: '' }] }));
+    }
+    function removeReceiptRow(lineIndex, rowIndex) {
+        setReceiptRows(prev => ({ ...prev, [lineIndex]: prev[lineIndex].filter((_, i) => i !== rowIndex) }));
     }
 
     async function confirmReceive() {
         if (!receiveWarehouseId) return toast.error('Select a warehouse to receive stock into.');
-        await handleStatusChange(receivingOrder._id, 'received', { warehouseId: receiveWarehouseId });
-        setReceivingOrder(null);
+        const extra = { warehouseId: receiveWarehouseId };
+        if (stockSettings.batchTracking) {
+            const receipt = [];
+            for (const [i, line] of (receivingOrder.lineItems || []).entries()) {
+                if (!lineIsStocked(line)) continue;
+                const rows = (receiptRows[i] || []).filter(r => Number(r.qty) > 0);
+                if (!rows.length || rows.some(r => !r.batchNo.trim())) return toast.error(`Line ${i + 1} (${line.product}): enter the batch number.`);
+                if (stockSettings.expiryTracking && rows.some(r => !r.expiry)) return toast.error(`Line ${i + 1} (${line.product}): enter the expiry month.`);
+                receipt.push({ lineIndex: i, batches: rows.map(r => ({ batchNo: r.batchNo, expiry: r.expiry, qty: Number(r.qty) })) });
+            }
+            extra.receipt = receipt;
+        }
+        setReceiving(true);
+        const ok = await handleStatusChange(receivingOrder._id, 'received', extra);
+        setReceiving(false);
+        if (ok) setReceivingOrder(null);
     }
 
     async function handleDelete(orderId) {
@@ -392,7 +438,7 @@ export default function PurchasesPage() {
 
             {receivingOrder && (
                 <div className="erp-modal-overlay" onClick={() => setReceivingOrder(null)}>
-                    <div className="erp-modal" style={{ maxWidth: 420 }} onClick={e => e.stopPropagation()}>
+                    <div className={`erp-modal${stockSettings.batchTracking ? ' erp-modal-wide' : ''}`} style={stockSettings.batchTracking ? undefined : { maxWidth: 420 }} onClick={e => e.stopPropagation()}>
                         <div className="erp-modal-header">
                             <h2>Receive PO {receivingOrder.poNumber}</h2>
                             <button onClick={() => setReceivingOrder(null)} className="erp-modal-close"><X size={14} aria-hidden="true" /> </button>
@@ -409,10 +455,101 @@ export default function PurchasesPage() {
                                 </select>
                                 {warehouses.length === 0 && <span style={{ fontSize: 11, color: '#dc2626' }}>No warehouses yet - add one under Inventory first.</span>}
                             </label>
+
+                            {stockSettings.batchTracking && (
+                                <div style={{ marginTop: 20 }}>
+                                    <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--secondary-color)', marginBottom: 4 }}>Batches received</div>
+                                    <p style={{ fontSize: 12.5, color: '#6c757d', margin: '0 0 10px' }}>
+                                        Copy them from the supplier&apos;s invoice. Use <strong>+ Batch</strong> when one line arrived as more than one batch.
+                                    </p>
+                                    <div style={{ overflowX: 'auto' }}>
+                                        <table className="erp-table erp-line-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>Product</th>
+                                                    <th style={{ width: 150 }}>Batch No</th>
+                                                    {stockSettings.expiryTracking && <th style={{ width: 150 }}>Expiry</th>}
+                                                    <th style={{ width: 80 }}>Qty</th>
+                                                    <th style={{ width: 70 }}></th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {(receivingOrder.lineItems || []).map((line, i) => {
+                                                    if (!lineIsStocked(line)) {
+                                                        return (
+                                                            <tr key={i}>
+                                                                <td colSpan={stockSettings.expiryTracking ? 5 : 4} style={{ fontSize: 12.5, color: '#6c757d' }}>
+                                                                    {line.product}: not in your Items list, so it will not be stocked.
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    }
+                                                    const rows = receiptRows[i] || [];
+                                                    const total = rows.reduce((t, r) => t + (Number(r.qty) || 0), 0);
+                                                    return rows.map((r, j) => (
+                                                        <tr key={`${i}-${j}`}>
+                                                            <td style={{ fontSize: 13 }}>
+                                                                {j === 0 ? (
+                                                                    <>
+                                                                        <strong style={{ color: 'var(--text-main)' }}>{line.product}</strong>
+                                                                        <div style={{ fontSize: 11.5, color: total === Number(line.qty) ? '#6c757d' : '#b45309' }}>
+                                                                            Ordered {line.qty}{total !== Number(line.qty) ? `, receiving ${total}` : ''}
+                                                                        </div>
+                                                                    </>
+                                                                ) : <span style={{ fontSize: 11.5, color: '#6c757d' }}>same item, another batch</span>}
+                                                            </td>
+                                                            <td>
+                                                                <input
+                                                                    className="erp-line-input"
+                                                                    value={r.batchNo}
+                                                                    onChange={e => updateReceiptRow(i, j, 'batchNo', normalizeBatchNo(e.target.value))}
+                                                                    placeholder="e.g. 648024NB2"
+                                                                    aria-label={`Batch number for ${line.product}`}
+                                                                    autoComplete="off"
+                                                                />
+                                                            </td>
+                                                            {stockSettings.expiryTracking && (
+                                                                <td>
+                                                                    <input
+                                                                        type="month"
+                                                                        className="erp-line-input"
+                                                                        value={r.expiry}
+                                                                        onChange={e => updateReceiptRow(i, j, 'expiry', e.target.value)}
+                                                                        aria-label={`Expiry for ${line.product}`}
+                                                                    />
+                                                                </td>
+                                                            )}
+                                                            <td>
+                                                                <input
+                                                                    type="number"
+                                                                    min="0"
+                                                                    step="any"
+                                                                    className="erp-line-input"
+                                                                    value={r.qty}
+                                                                    onFocus={e => e.target.select()}
+                                                                    onChange={e => updateReceiptRow(i, j, 'qty', e.target.value)}
+                                                                    aria-label={`Quantity received for ${line.product}`}
+                                                                />
+                                                            </td>
+                                                            <td style={{ whiteSpace: 'nowrap' }}>
+                                                                {j === 0 ? (
+                                                                    <button type="button" onClick={() => addReceiptRow(i)} className="erp-action-btn" style={{ color: 'var(--text-main)' }} title="Another batch of this item">+ Batch</button>
+                                                                ) : (
+                                                                    <button type="button" onClick={() => removeReceiptRow(i, j)} className="erp-action-btn erp-action-btn-del" style={{ color: 'var(--text-main)' }} aria-label="Remove this batch"><X size={14} aria-hidden="true" /></button>
+                                                                )}
+                                                            </td>
+                                                        </tr>
+                                                    ));
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                         <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end', padding: '16px 24px', borderTop: '1px solid #f0edf5' }}>
                             <button type="button" onClick={() => setReceivingOrder(null)} className="erp-btn-secondary">Cancel</button>
-                            <button type="button" onClick={confirmReceive} className="erp-btn-primary"><Check size={14} aria-hidden="true" /> Confirm Received</button>
+                            <button type="button" onClick={confirmReceive} disabled={receiving} className="erp-btn-primary"><Check size={14} aria-hidden="true" /> {receiving ? 'Receiving…' : 'Confirm Received'}</button>
                         </div>
                     </div>
                 </div>

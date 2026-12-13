@@ -3,6 +3,8 @@ import { ObjectId } from 'mongodb';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { generateErpNumber, sanitizeStr, sanitizeNum } from '@/lib/erpHelpers';
 import { permissionDenied } from '@/lib/permissions';
+import { checkBatchMove, allocateFefo, expiryStatus, daysToExpiry, fefoOrder } from '@/lib/cloud/inventory/batches';
+import { loadInventorySettings, loadBatchBalances, applyToBalances } from '@/lib/cloud/inventory/stockServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,8 +60,36 @@ export async function GET(req) {
             };
         }).filter(l => l.qty !== 0).sort((a, b) => a.itemName.localeCompare(b.itemName));
 
+        // Per-batch view, only when the tenant tracks batches. Sorted earliest
+        // expiry first, so the stock to move next is at the top.
+        const settings = await loadInventorySettings(db, user.tenantId);
+        let batchLevels = [];
+        const expirySummary = { expired: 0, expiring: 0, alertDays: settings.expiryAlertDays };
+        if (settings.batchTracking) {
+            const now = new Date();
+            batchLevels = (await loadBatchBalances(db, user.tenantId))
+                .filter(b => b.qty !== 0)
+                .sort((a, b) => fefoOrder(a, b) || (itemNames[a.itemId]?.name || '').localeCompare(itemNames[b.itemId]?.name || ''))
+                .map(b => {
+                    const item = itemNames[b.itemId] || { name: 'Unknown item', sku: '', unit: 'Nos' };
+                    const status = settings.expiryTracking ? expiryStatus(b.expiryDate, settings.expiryAlertDays, now) : null;
+                    if (b.qty > 0 && status === 'expired') expirySummary.expired++;
+                    if (b.qty > 0 && status === 'expiring') expirySummary.expiring++;
+                    return {
+                        ...b,
+                        itemName: item.name, sku: item.sku, unit: item.unit,
+                        warehouseName: warehouseNames[b.warehouseId] || 'Unknown warehouse',
+                        status,
+                        daysLeft: settings.expiryTracking ? daysToExpiry(b.expiryDate, now) : null,
+                    };
+                });
+        }
+
         return NextResponse.json({
+            settings,
             stockLevels,
+            batchLevels,
+            expirySummary,
             recentMoves: moves.slice(0, 20).map(m => ({
                 ...m, _id: m._id.toString(),
                 itemName: itemNames[m.itemId]?.name || 'Unknown item',
@@ -75,6 +105,8 @@ export async function GET(req) {
 /**
  * POST /api/cloud/erp/inventory/stock
  * Records a stock move (in / out / adjustment). Adjustment qty may be negative.
+ * With batch tracking on, the move names a batch (and an expiry, coming in);
+ * an out move with no batch is split across batches, earliest expiry first.
  */
 export async function POST(req) {
     try {
@@ -107,23 +139,50 @@ export async function POST(req) {
         if (!item) return NextResponse.json({ error: 'Item not found.' }, { status: 404 });
         if (!warehouse) return NextResponse.json({ error: 'Warehouse not found.' }, { status: 404 });
 
-        const moveNumber = await generateErpNumber(user.tenantId, 'stockMove');
+        const reference = sanitizeStr(body.reference, 200);
+        const notes = sanitizeStr(body.notes, 1000);
+        const base = { tenantId: user.tenantId, itemId, warehouseId, type, reference, notes, by: user.email };
 
-        const move = {
-            tenantId: user.tenantId,
-            moveNumber,
-            itemId,
-            warehouseId,
-            type,
-            qty,
-            reference: sanitizeStr(body.reference, 200),
-            notes: sanitizeStr(body.notes, 1000),
-            by: user.email,
-            createdAt: new Date(),
-        };
+        // Batch rules (lib/cloud/inventory/batches.js). With tracking off this
+        // returns no batch and the move is written exactly as before.
+        const settings = await loadInventorySettings(db, user.tenantId);
+        const balances = settings.batchTracking ? await loadBatchBalances(db, user.tenantId, [itemId]) : [];
+        const check = checkBatchMove({
+            settings, type, qty, itemId, warehouseId,
+            batchNo: body.batchNo, expiry: body.expiry, balances,
+        });
+        if (check.error) return NextResponse.json({ error: check.error }, { status: 400 });
 
-        const result = await db.collection('erp_stock_moves').insertOne(move);
-        return NextResponse.json({ success: true, _id: result.insertedId.toString(), moveNumber }, { status: 201 });
+        // An issue with no batch chosen: split it across batches, earliest
+        // expiry first. One move per batch, so each batch's count stays true.
+        let planned;
+        if (check.auto) {
+            const here = balances.filter(b => b.itemId === itemId && b.warehouseId === warehouseId);
+            const plan = allocateFefo(here, qty, { allowExpired: !settings.blockExpiredIssue });
+            if (plan.shortfall > 0) {
+                const expiredNote = plan.expiredQty > 0 ? ` (${plan.expiredQty} more is expired and cannot be issued)` : '';
+                return NextResponse.json({ error: `Only ${Math.abs(qty) - plan.shortfall} of ${item.name} available in ${warehouse.name}${expiredNote}.` }, { status: 400 });
+            }
+            planned = plan.allocations.map(a => ({ ...base, qty: a.qty, batchNo: a.batchNo, expiryDate: a.expiryDate }));
+        } else {
+            planned = [{ ...base, qty, batchNo: check.batchNo, expiryDate: check.expiryDate }];
+        }
+
+        const docs = [];
+        for (const p of planned) {
+            const doc = { ...p, moveNumber: await generateErpNumber(user.tenantId, 'stockMove'), createdAt: new Date() };
+            if (!settings.batchTracking) { delete doc.batchNo; delete doc.expiryDate; }
+            applyToBalances(balances, doc);
+            docs.push(doc);
+        }
+
+        const result = await db.collection('erp_stock_moves').insertMany(docs);
+        return NextResponse.json({
+            success: true,
+            _id: result.insertedIds[0].toString(),
+            moveNumber: docs.map(d => d.moveNumber).join(', '),
+            moves: docs.map(d => ({ moveNumber: d.moveNumber, batchNo: d.batchNo ?? null, qty: d.qty })),
+        }, { status: 201 });
     } catch (err) {
         return NextResponse.json({ error: safeCloudError(err, 'POST /api/cloud/erp/inventory/stock') }, { status: 500 });
     }
