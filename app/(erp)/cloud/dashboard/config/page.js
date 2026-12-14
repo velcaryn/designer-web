@@ -930,6 +930,28 @@ export default function CloudConfigPage() {
                                 </div>
                             </div>
 
+                            <div className="vcfg-sub">UPI payment</div>
+                            <div className="vcfg-grid">
+                                <div>
+                                    <label className="vcfg-label" htmlFor="upi-id">UPI ID</label>
+                                    <input id="upi-id" className="vcfg-input" value={invoicing.upiId} onChange={e => setInvoicing(p => ({ ...p, upiId: e.target.value.trim() }))} placeholder="9944788655@upi" autoComplete="off" spellCheck={false} />
+                                </div>
+                                <div>
+                                    <label className="vcfg-label" htmlFor="upi-name">Payee name (optional)</label>
+                                    <input id="upi-name" className="vcfg-input" value={invoicing.upiName} onChange={e => setInvoicing(p => ({ ...p, upiName: e.target.value }))} placeholder={form.businessName} />
+                                </div>
+                                <p className="vcfg-hint vcfg-span">Each invoice prints a QR for this UPI ID with its own amount and invoice number filled in, so the customer only confirms and pays.</p>
+                            </div>
+
+                            <div className="vcfg-sub">Terms &amp; conditions</div>
+                            <div className="vcfg-grid">
+                                <div className="vcfg-span">
+                                    <label className="vcfg-label" htmlFor="bill-terms">Printed on every new invoice, exactly as typed</label>
+                                    <textarea id="bill-terms" className="vcfg-input" rows={7} maxLength={2000} value={invoicing.terms} onChange={e => setInvoicing(p => ({ ...p, terms: e.target.value }))} placeholder={'1. Please check batch number, expiry date and quantity at the time of delivery.\n2. Subject to local jurisdiction only.\nE. & O.E.'} style={{ lineHeight: 1.55, resize: 'vertical' }} />
+                                    <p className="vcfg-hint">Each invoice can still edit its own copy before it is issued.</p>
+                                </div>
+                            </div>
+
                             <div className="vcfg-sub">Footer</div>
                             <div className="vcfg-grid">
                                 <div className="vcfg-span">

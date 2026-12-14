@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { permissionDenied } from '@/lib/permissions';
 import { computeNoteAdjustments, DEFAULT_CRM_STAGES } from '@/lib/erpHelpers';
+import { toBaseQty } from '@/lib/cloud/inventory/units';
 
 export const dynamic = 'force-dynamic';
 
@@ -648,7 +649,8 @@ export async function GET(req) {
                 if (!lineMatchesItem(li)) return s;
                 const product = li.itemId ? productByItemId.get(li.itemId) : null;
                 const cost = product ? (parseFloat(product.costPrice) || 0) : 0;
-                return s + cost * (li.qty || 0);
+                // costPrice is per base unit; a line sold in boxes uses box x pack size.
+                return s + cost * (product ? toBaseQty(product, li.qty || 0, li.unit) : (li.qty || 0));
             }, 0);
         }
         const grossMarginOf = (a, b) => {

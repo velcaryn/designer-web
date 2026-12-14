@@ -48,7 +48,7 @@ export async function GET(req, context) {
 
 // Fields an issued invoice may still change: none of them touch an amount,
 // a line, the customer or the number.
-const LOCKED_EDITABLE = ['dueDate', 'notes', 'orderReferences', 'paperSize', 'printLayout', 'columns', 'templateId', 'hideDocumentDetails'];
+const LOCKED_EDITABLE = ['dueDate', 'notes', 'termsText', 'orderReferences', 'paperSize', 'printLayout', 'columns', 'templateId', 'hideDocumentDetails'];
 const MONEY_KEYS = ['lineItems', 'customer', 'discountRate', 'discountType', 'discountFlatValue', 'freightAmount', 'freightTaxRate', 'taxType', 'placeOfSupply', 'docNumber'];
 
 export async function PUT(req, context) {

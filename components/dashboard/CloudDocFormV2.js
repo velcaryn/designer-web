@@ -8,6 +8,7 @@ import { normalizePhone } from '@/lib/phone';
 import { contact } from '@/config/site';
 import { computeInvoice, resolveSupply, placeOfSupplyLabel, GST_STATES } from '@/lib/cloud/invoice/calc';
 import { formatExpiry } from '@/lib/cloud/inventory/batches';
+import { unitFactor, unitChoices, packOf, perLineUnit, fromBaseQty } from '@/lib/cloud/inventory/units';
 import { PAPER_SIZES, BILL_TYPES } from '@/lib/cloud/invoice/settings';
 
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'AUD'];
@@ -136,6 +137,9 @@ export default function CloudDocFormV2() {
         { key: 'Validity', value: '15 days' },
     ]);
     const [includeTerms, setIncludeTerms] = useState(initialDocType === 'Quote');
+    // Plain-text terms, printed exactly as typed. A new invoice starts from the
+    // tenant's Invoicing settings; a quotation from the old four defaults.
+    const [termsText, setTermsText] = useState('');
 
     // Custom branding
     const [brandingOverrides, setBrandingOverrides] = useState({
@@ -186,6 +190,11 @@ export default function CloudDocFormV2() {
         ]).then(([itemsData, clientsData, templatesData, taxData, docsData, billData, whData, stockData]) => {
             const cfg = billData?.settings || null;
             setInvCfg(cfg);
+            if (!editId) {
+                setTermsText(prev => prev || (initialDocType === 'Quote'
+                    ? 'Price Basis: Ex-Works\nDelivery: Immediate\nPayment: 100% Advance\nValidity: 15 days'
+                    : (cfg?.terms || '')));
+            }
             if (cfg && !editId) {
                 setColumns({ freeQty: !!cfg.showFreeQty, lineDiscount: !!cfg.showLineDiscount, mrp: cfg.showMrp !== false });
                 setBillType(cfg.defaultBillType || 'Credit');
@@ -267,6 +276,9 @@ export default function CloudDocFormV2() {
                         setNotes(d.notes || '');
                         setHideDocumentDetails(!!d.hideDocumentDetails);
                         setTemplateId(d.templateId || '');
+                        setTermsText(typeof d.termsText === 'string'
+                            ? d.termsText
+                            : (d.termsList || []).filter(x => x.key || x.value).map(x => (x.key ? `${x.key}: ${x.value}` : x.value)).join('\n'));
                         if (d.termsList) {
                             setTermsList(d.termsList);
                             setIncludeTerms(d.termsList.length > 0);
@@ -322,6 +334,9 @@ export default function CloudDocFormV2() {
     function firstUsableBatch(itemId) {
         return batchesFor(itemId).find(b => b.status !== 'expired') || null;
     }
+    // The catalog item behind a line, for its pack (Box of 100) and base unit.
+    const itemOf = (line) => (line?.itemId ? items.find(it => it.itemId === line.itemId) : null) || null;
+    const r4 = (n) => Math.round((Number(n) || 0) * 10000) / 10000;
 
     // Line item modifiers
     function updateLineItem(idx, field, value) {
@@ -334,6 +349,8 @@ export default function CloudDocFormV2() {
                 if (matched) {
                     updated[idx].itemId = matched.itemId || null;
                     updated[idx].hsnCode = matched.hsnCode || '';
+                    // Lines start in the base unit (Pcs); prices and MRP on the
+                    // item and its batches are per base unit.
                     updated[idx].unit = matched.unit || 'Nos';
                     updated[idx].unitPrice = matched.defaultUnitPrice || 0;
                     updated[idx].taxRate = matched.taxRate ?? 18;
@@ -344,7 +361,7 @@ export default function CloudDocFormV2() {
                     const first = batchPicker ? firstUsableBatch(matched.itemId) : null;
                     updated[idx].batchNo = first?.batchNo || '';
                     updated[idx].expiryDate = first?.expiryDate || null;
-                    if (first?.mrp) updated[idx].mrp = first.mrp;
+                    if (first?.mrp) updated[idx].mrp = r4(first.mrp);
                 } else {
                     updated[idx].itemId = null;
                 }
@@ -353,7 +370,20 @@ export default function CloudDocFormV2() {
             if (field === 'batchNo' && batchPicker) {
                 const lot = batchesFor(updated[idx].itemId).find(b => b.batchNo === value);
                 updated[idx].expiryDate = lot?.expiryDate || null;
-                if (lot?.mrp) updated[idx].mrp = lot.mrp;
+                if (lot?.mrp) updated[idx].mrp = r4(perLineUnit(itemOf(updated[idx]), lot.mrp, updated[idx].unit));
+            }
+
+            // Switching a line between pieces and boxes keeps its value: the
+            // rate and MRP scale by the pack size, the quantity is retyped.
+            if (field === 'unit') {
+                const item = itemOf(prev[idx]);
+                const from = unitFactor(item, prev[idx].unit);
+                const to = unitFactor(item, value);
+                if (item && from !== to) {
+                    updated[idx].unitPrice = r4((parseFloat(prev[idx].unitPrice) || 0) * to / from);
+                    updated[idx].mrp = r4((parseFloat(prev[idx].mrp) || 0) * to / from);
+                    updated[idx].totalPrice = (parseFloat(updated[idx].qty) || 0) * updated[idx].unitPrice;
+                }
             }
             
             // Tax Configuration (Phase 7c): typing/changing an HSN code auto-applies the
@@ -457,7 +487,9 @@ export default function CloudDocFormV2() {
             footerNote: invCfg?.footerNote || '',
             createdAt: new Date().toISOString(),
             notes,
-            termsList: includeTerms ? termsList : [],
+            termsText,
+            termsList: [],
+            upi: invCfg?.upiId ? { id: invCfg.upiId, name: invCfg.upiName || user?.businessName || '' } : null,
             hideDocumentDetails,
             templateId: templateId || null,
             // Resolved client-side purely so the in-form "Preview PDF" button reflects the
@@ -817,8 +849,12 @@ export default function CloudDocFormV2() {
                             {lineItems.map((item, idx) => {
                                 const lots = batchPicker ? batchesFor(item.itemId) : [];
                                 const lot = lots.find(b => b.batchNo === item.batchNo);
-                                const need = (parseFloat(item.qty) || 0) + (parseFloat(item.freeQty) || 0);
+                                // Batch balances are in base units (pieces); this line may be in boxes.
+                                const cat = itemOf(item);
+                                const factor = unitFactor(cat, item.unit);
+                                const need = ((parseFloat(item.qty) || 0) + (parseFloat(item.freeQty) || 0)) * factor;
                                 const shortHere = batchPicker && item.itemId && item.batchNo && lot && lot.qty < need;
+                                const leftIn = (b) => `${fromBaseQty(cat, b.qty, item.unit).toLocaleString('en-IN')} ${item.unit || ''}`.trim();
                                 return (
                                 <tr key={idx} style={{ borderBottom: '1px solid var(--border)', background: idx % 2 === 0 ? 'var(--surface)' : 'var(--surface-sunken)' }}>
                                     <td data-label="S.No" style={{ padding: '6px 4px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '12px' }}>{idx + 1}</td>
@@ -842,14 +878,14 @@ export default function CloudDocFormV2() {
                                                     <option value="">Earliest expiry first</option>
                                                     {lots.map(b => (
                                                         <option key={b.batchNo} value={b.batchNo} disabled={b.status === 'expired' && stockCfg.blockExpiredIssue}>
-                                                            {b.batchNo} · {b.qty} left{b.expiryDate ? ` · exp ${formatExpiry(b.expiryDate)}` : ''}{b.status === 'expired' ? ' (expired)' : ''}
+                                                            {b.batchNo} · {leftIn(b)} left{b.expiryDate ? ` · exp ${formatExpiry(b.expiryDate)}` : ''}{b.status === 'expired' ? ' (expired)' : ''}
                                                         </option>
                                                     ))}
                                                 </select>
                                             ) : (
                                                 <input value={item.batchNo || ''} onChange={e => updateLineItem(idx, 'batchNo', e.target.value.toUpperCase())} style={{ ...inputStyle, fontSize: '12px' }} placeholder={batchPicker ? 'Pick a product' : 'Batch'} disabled={batchPicker} />
                                             )}
-                                            {shortHere && <div style={{ fontSize: '11px', color: 'var(--status-danger-fg)', marginTop: 3 }}>Only {lot.qty} in this batch</div>}
+                                            {shortHere && <div style={{ fontSize: '11px', color: 'var(--status-danger-fg)', marginTop: 3 }}>Only {leftIn(lot)} in this batch</div>}
                                         </td>
                                     )}
                                     {showBatchCols && (
@@ -868,7 +904,7 @@ export default function CloudDocFormV2() {
                                     )}
                                     <td data-label="Unit" style={{ padding: '6px 4px' }}>
                                         <select value={item.unit} onChange={e => updateLineItem(idx, 'unit', e.target.value)} style={{ ...inputStyle, fontSize: '12px' }}>
-                                            {[...new Set([...UNITS, item.unit].filter(Boolean))].map(u => <option key={u}>{u}</option>)}
+                                            {(packOf(itemOf(item)) ? unitChoices(itemOf(item)) : [...new Set([...UNITS, item.unit].filter(Boolean))]).map(u => <option key={u}>{u}</option>)}
                                         </select>
                                     </td>
                                     <td data-label="Rate" style={{ padding: '6px 4px' }}><input type="number" onFocus={(e) => e.target.select()} min="0" step="0.01" value={item.unitPrice} onChange={e => updateLineItem(idx, 'unitPrice', e.target.value)} style={{ ...inputStyle, fontSize: '12.5px', textAlign: 'right' }} /></td>
@@ -983,38 +1019,24 @@ export default function CloudDocFormV2() {
                         (enabled: false) so the save payload below is unaffected. Revisit
                         if/when there's an actual need for per-document brand overrides. */}
 
-                    {/* Collapsible Terms & Conditions Section */}
-                    <div style={{ border: '1px solid var(--border)', borderRadius: '8px', overflow: 'hidden', background: 'var(--bg-white)' }}>
-                        <div 
-                            style={{ background: 'var(--surface-sunken)', padding: '12px 16px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-                            onClick={() => setTcOpen(!tcOpen)}
-                        >
-                            <div style={{ fontWeight: '600', color: 'var(--text-main)', fontSize: '13px' }}>📜 Edit Structured Terms & Conditions</div>
-                            <div style={{ color: 'var(--text-muted)' }}>{tcOpen ? '▲' : '▼'}</div>
+                    {/* Terms & conditions: plain text, printed as typed */}
+                    <div style={{ border: '1px solid var(--border)', borderRadius: '8px', overflow: 'hidden', background: 'var(--surface)' }}>
+                        <div style={{ background: 'var(--surface-sunken)', padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+                            <label htmlFor="cdf-terms" style={{ fontWeight: 600, color: 'var(--text-main)', fontSize: '13px' }}>Terms &amp; conditions</label>
+                            <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Printed exactly as typed. A new invoice starts from Settings, Invoicing.</span>
                         </div>
-                        {tcOpen && (
-                            <div style={{ padding: '16px', borderTop: '1px solid var(--border)' }}>
-                                <div style={{ marginBottom: '14px' }}>
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, color: 'var(--text-main)', cursor: 'pointer' }}>
-                                        <input type="checkbox" checked={includeTerms} onChange={e => setIncludeTerms(e.target.checked)} />
-                                        Include Terms and Conditions on this document
-                                    </label>
-                                </div>
-                                
-                                {includeTerms && (
-                                    <>
-                                        {termsList.map((t, i) => (
-                                            <div key={i} style={{ display: 'flex', gap: '8px', marginBottom: '8px', alignItems: 'center' }}>
-                                                <input style={{...inputStyle, flex: 1}} placeholder="Term Name (e.g. Validity)" value={t.key} onChange={e => updateListItem(setTermsList, i, 'key', e.target.value)} />
-                                                <input style={{...inputStyle, flex: 2}} placeholder="Condition (e.g. 15 days)" value={t.value} onChange={e => updateListItem(setTermsList, i, 'value', e.target.value)} />
-                                                <button onClick={() => removeFromList(setTermsList, i)} style={{ background: 'none', border: 'none', color: 'var(--status-danger-fg)', cursor: 'pointer', fontSize: '15px' }}>✕</button>
-                                            </div>
-                                        ))}
-                                        <button onClick={() => addToList(setTermsList, {key:'', value:''})} style={btnSmall}>+ Add Term</button>
-                                    </>
-                                )}
-                            </div>
-                        )}
+                        <div style={{ padding: '12px 16px 14px' }}>
+                            <textarea
+                                id="cdf-terms"
+                                rows={7}
+                                value={termsText}
+                                maxLength={2000}
+                                onChange={e => setTermsText(e.target.value)}
+                                placeholder={'1. Please check batch number, expiry date and quantity at the time of delivery.\n2. Subject to local jurisdiction only.\nE. & O.E.'}
+                                style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.55, fontSize: '13px' }}
+                            />
+                            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: 4, textAlign: 'right' }}>{termsText.length} / 2000</div>
+                        </div>
                     </div>
                 </div>
                 

@@ -8,6 +8,7 @@ import { formatExpiry } from '@/lib/cloud/inventory/batches';
 import { loadInventorySettings, planFulfilment } from '@/lib/cloud/inventory/stockServer';
 import { resolveInvoiceSettings } from '@/lib/cloud/invoice/settings';
 import { composeFields, prepareMoney, completeIssue, numberFor, sellerInfoOf, sellerSnapshot } from '@/lib/cloud/invoice/issue';
+import { toBaseQty } from '@/lib/cloud/inventory/units';
 
 export const dynamic = 'force-dynamic';
 
@@ -101,7 +102,7 @@ export async function PUT(req, context) {
                                 itemId: l.itemId,
                                 warehouseId,
                                 type: 'out',
-                                qty: a.qty,
+                                qty: a.baseQty ?? a.qty,
                                 batchNo: a.batchNo,
                                 expiryDate: a.expiryDate,
                                 reference: existing.soNumber,
@@ -141,7 +142,7 @@ export async function PUT(req, context) {
                             itemId: item.itemId,
                             warehouseId,
                             type: 'out',
-                            qty: Math.abs(line.qty),
+                            qty: toBaseQty(item, Math.abs(line.qty), line.unit),
                             reference: existing.soNumber,
                             notes: `Auto-fulfilled from Sales Order ${existing.soNumber}`,
                             by: user.email,

@@ -68,6 +68,7 @@ export async function GET(req) {
                     issuedAt: now,
                     currency: schedule.currency,
                     notes: schedule.notes,
+                    termsText: settings.terms || '',
                     brandLogo: tenant?.branding?.brandLogo || '',
                     letterheadPage1: tenant?.branding?.letterheadPage1 || '',
                     letterheadPage2: tenant?.branding?.letterheadPage2 || '',

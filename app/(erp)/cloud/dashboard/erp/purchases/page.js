@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { SkeletonPage } from '@/components/ui/skeleton';
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { normalizeBatchNo } from '@/lib/cloud/inventory/batches';
+import { unitFactor, perLineUnit, packOf } from '@/lib/cloud/inventory/units';
 
 const STATUS_COLORS = {
     draft: { bg: '#f0f0f0', text: '#6b7280', label: 'Draft' },
@@ -29,7 +30,7 @@ export default function PurchasesPage() {
     const [receiveWarehouseId, setReceiveWarehouseId] = useState('');
     const [stockSettings, setStockSettings] = useState({ batchTracking: false, expiryTracking: false });
     const [catalogNames, setCatalogNames] = useState(null); // Set of lower-cased item names, or null if unreadable
-    const [catalogMrp, setCatalogMrp] = useState({}); // lower-cased item name -> usual MRP from the Items list
+    const [catalogItems, setCatalogItems] = useState({}); // lower-cased item name -> item (MRP per base unit, pack)
     const [receiptRows, setReceiptRows] = useState({}); // lineIndex -> [{ batchNo, expiry, qty }]
     const [receiving, setReceiving] = useState(false);
     const [supplierBill, setSupplierBill] = useState({ number: '', date: '', amount: '' });
@@ -55,7 +56,7 @@ export default function PurchasesPage() {
             setWarehouses(warehousesRes.warehouses || []);
             if (settingsRes?.settings) setStockSettings(settingsRes.settings);
             setCatalogNames(itemsRes?.items ? new Set(itemsRes.items.map(i => String(i.name || '').trim().toLowerCase())) : null);
-            setCatalogMrp(Object.fromEntries((itemsRes?.items || []).filter(i => i.mrp > 0).map(i => [String(i.name || '').trim().toLowerCase(), i.mrp])));
+            setCatalogItems(Object.fromEntries((itemsRes?.items || []).map(i => [String(i.name || '').trim().toLowerCase(), i])));
         } catch { toast.error('Failed to load data'); }
         finally { setLoading(false); }
     }, [statusFilter]);
@@ -156,7 +157,10 @@ export default function PurchasesPage() {
 
     // A line is stocked only if its product matches an Items entry by name.
     // When the catalog could not be read, every line is treated as stocked.
-    const itemMrp = line => catalogMrp[String(line.product || '').trim().toLowerCase()] || '';
+    // The item's usual MRP is kept per base unit (a piece); the receipt is
+    // typed per the PO line's unit (a box), as the supplier's bill gives it.
+    const catalogItemOf = line => catalogItems[String(line.product || '').trim().toLowerCase()] || null;
+    const itemMrp = line => { const it = catalogItemOf(line); return it?.mrp > 0 ? Math.round(perLineUnit(it, it.mrp, line.unit) * 100) / 100 : ''; };
     const lineIsStocked = line => !catalogNames || catalogNames.has(String(line.product || '').trim().toLowerCase());
 
     function updateReceiptRow(lineIndex, rowIndex, field, value) {
@@ -544,8 +548,13 @@ export default function PurchasesPage() {
                                                                     <>
                                                                         <strong style={{ color: 'var(--text-main)' }}>{line.product}</strong>
                                                                         <div style={{ fontSize: 11.5, color: total === Number(line.qty) ? '#6c757d' : '#b45309' }}>
-                                                                            Ordered {line.qty}{total !== Number(line.qty) ? `, receiving ${total}` : ''}
+                                                                            Ordered {line.qty}{line.unit ? ` ${line.unit}` : ''}{total !== Number(line.qty) ? `, receiving ${total}` : ''}
                                                                         </div>
+                                                                        {unitFactor(catalogItemOf(line), line.unit) > 1 && (
+                                                                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                                                                                Stocks {(total * unitFactor(catalogItemOf(line), line.unit)).toLocaleString('en-IN')} {packOf(catalogItemOf(line)).base}; MRP per {line.unit}
+                                                                            </div>
+                                                                        )}
                                                                     </>
                                                                 ) : <span style={{ fontSize: 11.5, color: '#6c757d' }}>same item, another batch</span>}
                                                             </td>

@@ -40,7 +40,13 @@ export async function PUT(req) {
         if (denied) return denied;
 
         const body = await req.json().catch(() => ({}));
-        const settings = sanitizeInvoiceSettings(body?.settings ?? body);
+        const raw = body?.settings ?? body;
+        const settings = sanitizeInvoiceSettings(raw);
+        // A mistyped UPI ID would print a QR that pays nobody; say so instead
+        // of quietly saving it blank.
+        if (raw && typeof raw.upiId === 'string' && raw.upiId.trim() && !settings.upiId) {
+            return NextResponse.json({ error: 'That UPI ID does not look right. It should read like 9944788655@upi.' }, { status: 400 });
+        }
 
         const db = await getCloudDb();
         const result = await db.collection('tenants').updateOne(

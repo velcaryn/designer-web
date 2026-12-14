@@ -6,6 +6,7 @@ import { SkeletonPage } from '@/components/ui/skeleton';
 import CsvImportButton from '@/components/cloud-app/CsvImportButton';
 import { Pencil, Trash2, X } from 'lucide-react';
 import { NO_BATCH, formatExpiry, parseExpiry } from '@/lib/cloud/inventory/batches';
+import { describeStock } from '@/lib/cloud/inventory/units';
 
 const MOVE_TYPE_LABELS = { in: '📥 Stock In', out: '📤 Stock Out', adjustment: '⚖️ Adjustment' };
 const EXPIRY_BADGE = {
@@ -379,7 +380,7 @@ export default function InventoryPage() {
                                                 </td>
                                             )}
                                             <td style={tdStyle}>{b.warehouseName}</td>
-                                            <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: b.qty < 0 ? '#dc2626' : 'var(--secondary-color)' }}>{b.qty} {b.unit}</td>
+                                            <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: b.qty < 0 ? '#dc2626' : 'var(--secondary-color)' }}>{describeStock(b, b.qty)}</td>
                                         </tr>
                                     );
                                 })}
@@ -412,7 +413,7 @@ export default function InventoryPage() {
                                     <td style={tdStyle}>{l.sku || '-'}</td>
                                     <td style={tdStyle}>{l.warehouseName}</td>
                                     <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: l.qty < 0 ? '#dc2626' : 'var(--secondary-color)' }}>
-                                        {l.qty} {l.unit}
+                                        {describeStock(l, l.qty)}
                                     </td>
                                 </tr>
                             ))}
@@ -580,7 +581,7 @@ export default function InventoryPage() {
                                             {moveForm.type === 'adjustment' && <option value="">Select batch…</option>}
                                             {batchesHere.map(b => (
                                                 <option key={b.batchNo || NO_BATCH} value={b.batchNo || NO_BATCH}>
-                                                    {b.batchNo || 'No batch'}{b.expiryDate ? `, exp ${formatExpiry(b.expiryDate)}` : ''}{b.status === 'expired' ? ' (expired)' : ''}: {b.qty} on hand
+                                                    {b.batchNo || 'No batch'}{b.expiryDate ? `, exp ${formatExpiry(b.expiryDate)}` : ''}{b.status === 'expired' ? ' (expired)' : ''}: {describeStock(b, b.qty)} on hand
                                                 </option>
                                             ))}
                                         </select>

@@ -31,7 +31,7 @@ export async function GET(req) {
         ]);
 
         const warehouseNames = Object.fromEntries(warehouses.map(w => [w._id.toString(), w.name]));
-        const itemNames = Object.fromEntries(items.map(i => [i.itemId, { name: i.name, sku: i.sku || '', unit: i.unit || 'Nos' }]));
+        const itemNames = Object.fromEntries(items.map(i => [i.itemId, { name: i.name, sku: i.sku || '', unit: i.unit || 'Nos', ...(i.unitsPerPack > 1 ? { unitsPerPack: i.unitsPerPack, packUnit: i.packUnit || 'Box' } : {}) }]));
 
         // A stock move's "reference" is free text (often the invoice/PO number the move
         // relates to) - resolve it against actual documents where it matches exactly, so
@@ -55,7 +55,7 @@ export async function GET(req) {
             const item = itemNames[itemId] || { name: 'Unknown item', sku: '', unit: 'Nos' };
             return {
                 itemId, warehouseId, qty,
-                itemName: item.name, sku: item.sku, unit: item.unit,
+                itemName: item.name, sku: item.sku, unit: item.unit, unitsPerPack: item.unitsPerPack, packUnit: item.packUnit,
                 warehouseName: warehouseNames[warehouseId] || 'Unknown warehouse',
             };
         }).filter(l => l.qty !== 0).sort((a, b) => a.itemName.localeCompare(b.itemName));
@@ -77,7 +77,7 @@ export async function GET(req) {
                     if (b.qty > 0 && status === 'expiring') expirySummary.expiring++;
                     return {
                         ...b,
-                        itemName: item.name, sku: item.sku, unit: item.unit,
+                        itemName: item.name, sku: item.sku, unit: item.unit, unitsPerPack: item.unitsPerPack, packUnit: item.packUnit,
                         warehouseName: warehouseNames[b.warehouseId] || 'Unknown warehouse',
                         status,
                         daysLeft: settings.expiryTracking ? daysToExpiry(b.expiryDate, now) : null,

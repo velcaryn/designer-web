@@ -6,6 +6,7 @@ import { permissionDenied, approvalBlocked } from '@/lib/permissions';
 import { postPurchaseVoucher } from '@/lib/cloud/accounting/voucherEngine';
 import { postToLedger } from '@/lib/cloud/accounting/postingBridge';
 import { checkBatchMove, formatExpiry } from '@/lib/cloud/inventory/batches';
+import { unitFactor } from '@/lib/cloud/inventory/units';
 import { loadInventorySettings, loadBatchBalances, applyToBalances } from '@/lib/cloud/inventory/stockServer';
 
 export const dynamic = 'force-dynamic';
@@ -151,8 +152,12 @@ export async function PUT(req, context) {
                         by: user.email,
                     };
 
+                    // Stock is counted in the item's base unit: a line ordered
+                    // in boxes of 100 stocks 100 pieces a box.
+                    const factor = unitFactor(item, line.unit);
+
                     if (!settings.batchTracking) {
-                        planned.push({ ...base, qty: Math.abs(line.qty) });
+                        planned.push({ ...base, qty: Math.round(Math.abs(line.qty) * factor * 1000) / 1000 });
                         receivedLines.push(line);
                         continue;
                     }
@@ -164,16 +169,21 @@ export async function PUT(req, context) {
                     const lineBatches = [];
                     for (const b of batches) {
                         const qty = Math.abs(Number(b.qty));
+                        const baseQty = Math.round(qty * factor * 1000) / 1000;
                         const check = checkBatchMove({
-                            settings, type: 'in', qty, itemId: item.itemId, warehouseId,
+                            settings, type: 'in', qty: baseQty, itemId: item.itemId, warehouseId,
                             batchNo: b.batchNo, expiry: b.expiry, balances,
                         });
                         if (check.error) return NextResponse.json({ error: `Line ${index + 1} (${line.product}): ${check.error}` }, { status: 400 });
                         // MRP is printed per batch on the pack, so it is recorded
                         // per batch here and carried onto every invoice line
                         // issued from this batch.
+                        // It is entered per line unit, as the supplier's bill
+                        // gives it (945.00 a box), and kept per base unit (9.45
+                        // a piece) like every other price on the item.
                         const mrp = Math.round(Math.max(0, Number(b.mrp) || 0) * 100) / 100;
-                        const move = { ...base, qty, batchNo: check.batchNo, expiryDate: check.expiryDate, ...(mrp ? { mrp } : {}) };
+                        const baseMrp = Math.round((mrp / factor) * 10000) / 10000;
+                        const move = { ...base, qty: baseQty, batchNo: check.batchNo, expiryDate: check.expiryDate, ...(baseMrp ? { mrp: baseMrp } : {}), ...(factor > 1 ? { lineUnit: line.unit, unitsPerPack: factor } : {}) };
                         applyToBalances(balances, move);
                         planned.push(move);
                         lineBatches.push({ batchNo: check.batchNo, expiryDate: check.expiryDate, qty, ...(mrp ? { mrp } : {}) });

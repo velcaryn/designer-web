@@ -46,7 +46,7 @@ function ItemsPanel() {
     const [showForm, setShowForm] = useState(false);
     const [editId, setEditId] = useState(null);
     const [saving, setSaving] = useState(false);
-    const [form, setForm] = useState({ name: '', sku: '', hsnCode: '', unit: 'Nos', defaultUnitPrice: '', taxRate: '18', costPrice: '', stockCount: '', manufacturer: '', pack: '', mrp: '' });
+    const [form, setForm] = useState({ name: '', sku: '', hsnCode: '', unit: 'Nos', defaultUnitPrice: '', taxRate: '18', costPrice: '', stockCount: '', manufacturer: '', pack: '', mrp: '', packUnit: 'Box', unitsPerPack: '' });
 
     // CSV states
     const [csvData, setCsvData] = useState([]);
@@ -89,12 +89,12 @@ function ItemsPanel() {
     }
 
     function resetForm() {
-        setForm({ name: '', sku: '', hsnCode: '', unit: 'Nos', defaultUnitPrice: '', taxRate: '18', costPrice: '', stockCount: '', manufacturer: '', pack: '', mrp: '' });
+        setForm({ name: '', sku: '', hsnCode: '', unit: 'Nos', defaultUnitPrice: '', taxRate: '18', costPrice: '', stockCount: '', manufacturer: '', pack: '', mrp: '', packUnit: 'Box', unitsPerPack: '' });
         triggerForm(false);
     }
 
     function startEdit(item) {
-        setForm({ name: item.name || '', sku: item.sku || '', hsnCode: item.hsnCode || '', unit: item.unit || 'Nos', defaultUnitPrice: String(item.defaultUnitPrice || ''), taxRate: String(item.taxRate ?? '18'), costPrice: String(item.costPrice || ''), stockCount: String(item.stockCount || ''), manufacturer: item.manufacturer || '', pack: item.pack || '', mrp: String(item.mrp || '') });
+        setForm({ name: item.name || '', sku: item.sku || '', hsnCode: item.hsnCode || '', unit: item.unit || 'Nos', defaultUnitPrice: String(item.defaultUnitPrice || ''), taxRate: String(item.taxRate ?? '18'), costPrice: String(item.costPrice || ''), stockCount: String(item.stockCount || ''), manufacturer: item.manufacturer || '', pack: item.pack || '', mrp: String(item.mrp || ''), packUnit: item.packUnit || 'Box', unitsPerPack: item.unitsPerPack > 1 ? String(item.unitsPerPack) : '' });
         setEditId(item._id);
         triggerForm(true, true);
     }
@@ -104,7 +104,7 @@ function ItemsPanel() {
         if (!form.name.trim()) { toast.error('Product name is required.'); return; }
         setSaving(true);
         try {
-            const payload = { ...form, mrp: parseFloat(form.mrp) || 0, defaultUnitPrice: parseFloat(form.defaultUnitPrice) || 0, taxRate: Number.isFinite(parseFloat(form.taxRate)) ? parseFloat(form.taxRate) : 18, costPrice: parseFloat(form.costPrice) || 0, stockCount: parseInt(form.stockCount) || 0 };
+            const payload = { ...form, unitsPerPack: parseInt(form.unitsPerPack) || 1, mrp: parseFloat(form.mrp) || 0, defaultUnitPrice: parseFloat(form.defaultUnitPrice) || 0, taxRate: Number.isFinite(parseFloat(form.taxRate)) ? parseFloat(form.taxRate) : 18, costPrice: parseFloat(form.costPrice) || 0, stockCount: parseInt(form.stockCount) || 0 };
             const url = editId ? `/api/cloud/items/${editId}` : '/api/cloud/items';
             const method = editId ? 'PUT' : 'POST';
             const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -259,10 +259,25 @@ function ItemsPanel() {
                             <input style={inputStyle} placeholder="84137010" value={form.hsnCode} onChange={e => setForm(p => ({ ...p, hsnCode: e.target.value }))} />
                         </div>
                         <div>
-                            <label style={labelStyle}>Unit</label>
+                            <label style={labelStyle}>Unit (stock is counted in this)</label>
                             <select style={inputStyle} value={form.unit} onChange={e => setForm(p => ({ ...p, unit: e.target.value }))}>
                                 {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
                             </select>
+                        </div>
+                        <div>
+                            <label style={labelStyle}>Also sold by the</label>
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                <select style={{ ...inputStyle, flex: '1 1 0' }} value={form.packUnit} onChange={e => setForm(p => ({ ...p, packUnit: e.target.value }))} aria-label="Pack unit">
+                                    {['Box', 'Pack', 'Carton', 'Strip', 'Bottle', 'Case'].map(u => <option key={u} value={u}>{u}</option>)}
+                                </select>
+                                <span style={{ fontSize: 13, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>of</span>
+                                <input type="number" min="2" step="1" onFocus={(e) => e.target.select()} style={{ ...inputStyle, flex: '1 1 0' }} placeholder="e.g. 100" value={form.unitsPerPack} onChange={e => setForm(p => ({ ...p, unitsPerPack: e.target.value }))} aria-label={`${form.unit} per ${form.packUnit}`} />
+                            </div>
+                            <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: '4px 0 0' }}>
+                                {parseInt(form.unitsPerPack) > 1
+                                    ? `1 ${form.packUnit} = ${parseInt(form.unitsPerPack)} ${form.unit}. Invoices and POs can use either; stock and prices below are per ${form.unit}.`
+                                    : `Leave empty if it is only sold by the ${form.unit}.`}
+                            </p>
                         </div>
                         <div>
                             <label style={labelStyle}>Manufacturer</label>
@@ -273,12 +288,12 @@ function ItemsPanel() {
                             <input style={inputStyle} placeholder="e.g. 1s, 10x10, 100 ml" value={form.pack} onChange={e => setForm(p => ({ ...p, pack: e.target.value }))} />
                         </div>
                         <div>
-                            <label style={labelStyle}>MRP (₹)</label>
+                            <label style={labelStyle}>MRP (₹ per {form.unit})</label>
                             <input type="number" onFocus={(e) => e.target.select()} step="0.01" style={inputStyle} placeholder="0.00" value={form.mrp} onChange={e => setForm(p => ({ ...p, mrp: e.target.value }))} />
                             <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: '4px 0 0' }}>The usual MRP. A batch received with its own MRP prints that one.</p>
                         </div>
                         <div>
-                            <label style={labelStyle}>Default Unit Price (₹)</label>
+                            <label style={labelStyle}>Selling price (₹ per {form.unit})</label>
                             <input type="number" onFocus={(e) => e.target.select()} step="0.01" style={inputStyle} placeholder="0.00" value={form.defaultUnitPrice} onChange={e => setForm(p => ({ ...p, defaultUnitPrice: e.target.value }))} />
                         </div>
                         <div>
@@ -286,7 +301,7 @@ function ItemsPanel() {
                             <input type="number" onFocus={(e) => e.target.select()} step="0.5" style={inputStyle} placeholder="18" value={form.taxRate} onChange={e => setForm(p => ({ ...p, taxRate: e.target.value }))} />
                         </div>
                         <div>
-                            <label style={labelStyle}>Cost Price (₹)</label>
+                            <label style={labelStyle}>Cost price (₹ per {form.unit})</label>
                             <input type="number" onFocus={(e) => e.target.select()} step="0.01" style={inputStyle} placeholder="0.00" value={form.costPrice} onChange={e => setForm(p => ({ ...p, costPrice: e.target.value }))} />
                             <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: '4px 0 0' }}>Optional - enables margin analytics</p>
                         </div>

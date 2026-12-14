@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { permissionDenied } from '@/lib/permissions';
+import { sanitizePack } from '@/lib/cloud/inventory/units';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +36,7 @@ export async function POST(req) {
                 manufacturer: String(item.manufacturer || '').trim().slice(0, 60),
                 pack: String(item.pack || '').trim().slice(0, 30),
                 mrp: Math.max(0, parseFloat(item.mrp) || 0),
+                ...sanitizePack(item),
                 unit: String(item.unit || 'Nos').trim().slice(0, 20),
                 defaultUnitPrice: parseFloat(item.defaultUnitPrice || item.price) || 0,
                 taxRate: parseFloat(item.taxRate) || 18,

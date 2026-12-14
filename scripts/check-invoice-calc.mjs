@@ -21,6 +21,9 @@ import { fileURLToPath } from 'node:url';
 import { computeInvoice, resolveSupply, financialYearLabel, allocateProportionally, gstinStateCode } from '../lib/cloud/invoice/calc.js';
 import { buildTaxBlock, validateTaxBlock, taxBlockOf } from '../lib/cloud/accounting/tax.js';
 import { buildWholesaleHTML } from '../lib/templateEngine/wholesale.js';
+import { unitFactor, toBaseQty, fromBaseQty, perLineUnit, perBaseUnit, describeStock, sanitizePack } from '../lib/cloud/inventory/units.js';
+import { upiPayUri, qrSvg } from '../lib/pdfUtils.js';
+import { sanitizeMultiline, sanitizeUpiId } from '../lib/cloud/invoice/settings.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const failures = [];
@@ -157,6 +160,38 @@ const paise = (n) => Math.round(n * 100);
     check(!html.includes('>Free<') && !html.includes('>Disc%<'), 'empty Free and Disc% columns are left out even when switched on');
     check(html.includes('Two Thousand') || html.includes('two thousand') || html.includes('Rupees'), 'amount in words present');
     check(html.includes('TN/TNN/20B/00000'), 'buyer drug licence printed');
+
+    // Terms as typed and a UPI QR carrying this invoice's amount and number.
+    const terms = '1. Please check batch number.\n2. Subject to Tirunelveli jurisdiction only.\nE. & O.E.';
+    const withPay = buildWholesaleHTML({ ...doc, termsText: terms, upi: { id: '9944788655@upi', name: 'VELCARYN LLP' } }, 'https://velbiz.com/cloud/doc/X/Y');
+    check(withPay.includes('E. &amp; O.E.') && withPay.includes('Subject to Tirunelveli jurisdiction only.'), 'plain-text terms printed');
+    check(withPay.includes('9944788655@upi') && withPay.includes('Scan to pay'), 'UPI ID and pay QR printed');
+    check(!/qrserver\.com/.test(withPay), 'QR codes are drawn locally, never fetched');
+    const cancelledPay = buildWholesaleHTML({ ...doc, status: 'cancelled', upi: { id: '9944788655@upi' } });
+    check(!cancelledPay.includes('Scan to pay'), 'a cancelled invoice offers no pay QR');
+    const headed = buildWholesaleHTML({ ...doc, termsText: 'Terms & Conditions:\n' + terms });
+    check(!/Terms &amp; Conditions:/.test(headed) && (headed.match(/Terms &amp; conditions/gi) || []).length === 1, 'a typed "Terms & Conditions:" line becomes the box heading, not a second one');
+    check(withPay.includes('<p class="n"><span>1.</span><span>Please check batch number.</span></p>'), 'numbered clauses hang under their own text');
+    const mixed = buildWholesaleHTML({ ...doc, lineItems: [{ ...doc.lineItems[0], qty: 500, unit: 'Pcs' }, { ...doc.lineItems[0], qty: 2, unit: 'Box' }, { ...doc.lineItems[0], qty: 50, unit: 'Pcs' }] });
+    check(/550<span class="u">Pcs<\/span><span class="dot"> · <\/span>2<span class="u">Box<\/span>/.test(mixed), 'quantity total is per unit (550 Pcs · 2 Box), never 552');
+    check(!/>Gross amount</.test(html), 'Gross amount row is left out when it equals the taxable value');
+}
+
+// ── 4b. Packs and loose units, UPI links, typed text ────────────────────────
+{
+    const box = { unit: 'Pcs', unitsPerPack: 100, packUnit: 'Box' };
+    check(unitFactor(box, 'Box') === 100 && unitFactor(box, 'box ') === 100 && unitFactor(box, 'Pcs') === 1, 'Box of 100: factor 100 for Box, 1 for Pcs');
+    check(unitFactor({ unit: 'Pack' }, 'Box') === 1 && unitFactor(null, 'Box') === 1, 'no pack: factor 1 whatever the unit');
+    check(toBaseQty(box, 60, 'Box') === 6000 && toBaseQty(box, 6000, 'Pcs') === 6000, '60 boxes are 6000 pieces');
+    check(fromBaseQty(box, 6000, 'Box') === 60 && fromBaseQty(box, 7, 'Box') === 0.07, 'pieces back to boxes');
+    check(perLineUnit(box, 9.45, 'Box') === 945 && perBaseUnit(box, 945, 'Box') === 9.45, 'MRP 945.00 a box is 9.45 a piece');
+    check(describeStock(box, 6000) === '6,000 Pcs (60 Box)', 'stock described in both units', describeStock(box, 6000));
+    check(sanitizePack({ unitsPerPack: '1' }).unitsPerPack === 1 && sanitizePack({ unitsPerPack: 100.7 }).unitsPerPack === 100, 'pack size is a whole number of 2 or more, else 1');
+    const uri = upiPayUri({ id: '9944788655@upi', name: 'VELCARYN LLP', amount: 2594, note: 'VCN-INV-26-27-0001' });
+    check(uri === 'upi://pay?pa=9944788655@upi&pn=VELCARYN%20LLP&am=2594.00&cu=INR&tn=VCN-INV-26-27-0001', 'UPI link as NPCI writes it', uri);
+    check(qrSvg(uri).startsWith('<svg') && qrSvg('') === '', 'QR drawn as SVG');
+    check(sanitizeUpiId('9944788655@upi') === '9944788655@upi' && sanitizeUpiId('9944788655') === '' && sanitizeUpiId('a b@upi') === '', 'UPI ID shape checked');
+    check(sanitizeMultiline('a\r\n\r\n\r\n\r\nb  \n\u0007c') === 'a\n\nb\nc', 'terms keep line breaks, fold blank runs, drop control characters');
 }
 
 // ── 5. Guard: invoice writers price through lib/cloud/invoice ───────────────

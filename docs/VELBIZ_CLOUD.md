@@ -108,6 +108,23 @@ Every writer to `erp_stock_moves` goes through the second, and
   always be written off with a negative adjustment on that batch.
 - Index: `erp_stock_moves_item_batch` in `scripts/setup-indexes.cjs`.
 
+## Packs and loose units
+
+An item is counted in its `unit` (say Pcs), and may also be bought and sold
+by a pack: `packUnit` (say Box) of `unitsPerPack` (say 100). The rules are in
+`lib/cloud/inventory/units.js` (pure).
+
+- **Stock is always in the base unit.** Every `erp_stock_moves.qty` is
+  pieces. A line in boxes moves `qty x unitsPerPack`, so 60 Box and 6000 Pcs
+  draw on the same 6,000 pieces, and a shortfall reads "6,000 Pcs (60 Box)".
+- **Prices are per base unit on the item and the batch** (MRP, cost, selling
+  price). Each document line shows them per its own unit: MRP 6.64 a piece is
+  664.00 a box. Changing a line's unit rescales its rate and MRP.
+- The base unit cannot be renamed once the item has stock moves (409): the
+  numbers already counted would change meaning. Price changes are fine.
+- An item with no pack has factor 1, so everything written before behaves as
+  it did.
+
 ## Invoicing
 
 Settings, Invoicing, stored as `tenants.invoiceSettings`
@@ -122,6 +139,8 @@ financial-year numbering only.
 | Numbering | `fy` gives `VCN-INV-26-27-0001` from an atomic counter in `erp_counters`, taken only when the invoice is issued, so drafts leave no gaps. The prefix is `branding.docPrefix`. No slashes, because the number is a URL path segment. |
 | Round off | The net amount is rounded to the rupee; the round off is stored, printed and posted to the Round Off ledger. |
 | Issue stock on invoice | Issuing takes paid and free quantity out of the chosen batch, or earliest expiry first, one printed line per batch. An invoice whose stock cannot be covered is not issued and takes no number. |
+| Terms & conditions | `terms`: plain text as typed, line breaks kept, up to 2000 characters. Each new invoice starts with it and can change it, even after issue. A leading "Terms & Conditions:" line becomes the box heading; numbered clauses wrap under their own text. |
+| UPI payment | `upiId` (checked: `name@bank`) and `upiName`. The invoice prints a QR that opens the payer's UPI app with the net amount and invoice number filled in (`upi://pay?pa=...&am=...&tn=...`), plus the ID in text. A cancelled invoice prints none. |
 
 **The money is computed on the server**, in `lib/cloud/invoice/calc.js` (pure),
 whatever the browser sends:
@@ -135,6 +154,12 @@ whatever the browser sends:
   chosen place of supply, then the seller's state. There is no IGST checkbox.
 - `taxable + tax + roundOff = grandTotal` to the paisa, for every invoice.
   `check:invoice` reproduces a real supplier bill and 3000 random invoices.
+- Where line taxes differ from the slab total by a paisa, the paisa goes to
+  the line whose rounding made it, so 1,500.00 at 5% prints 75.00, not 75.01.
+
+**QR codes are drawn on the server** (`qrSvg` in `lib/pdfUtils.js`, from
+`qrcode-generator`), as inline SVG. They used to be fetched from a public QR
+service, which sent every invoice's secret view link to a third party.
 
 **Every invoice writer goes through `lib/cloud/invoice/issue.js`**: New
 Invoice, Sales Orders' Invoice, and the recurring-invoice cron. `check:invoice`
