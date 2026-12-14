@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { toast } from 'react-hot-toast';
 import { generateWhatsAppPayload } from '@/lib/shareEngine';
+import { PAPER_SIZES } from '@/lib/cloud/invoice/settings';
 import { SkeletonPage } from '@/components/ui/skeleton';
 import { CheckCircle2, Link2, MessageSquare, Pencil, Trash2, Ban, FileDown } from 'lucide-react';
 
@@ -40,6 +41,25 @@ export default function CloudDocumentsPage() {
             toast.success(`${doc.docNumber} cancelled.${data.stockReturned ? ` ${data.stockReturned} stock line(s) returned.` : ''}`);
             loadDocs();
         } catch { toast.error('Network error.'); }
+    }
+
+    // Paper is a print option, so an issued invoice can still switch it:
+    // A5 landscape for a short bill, A4 for a long one.
+    async function changePaper(doc, paperSize) {
+        const printLayout = paperSize === 'A5L' ? 'wholesale' : (doc.printLayout || 'wholesale');
+        setDocuments(list => list.map(d => (d._id === doc._id ? { ...d, paperSize, printLayout } : d)));
+        try {
+            const res = await fetch(`/api/cloud/documents/${doc._id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paperSize, printLayout }),
+            });
+            if (!res.ok) throw new Error();
+            toast.success(`${doc.docNumber} will print on ${PAPER_SIZES[paperSize].label}.`);
+        } catch {
+            setDocuments(list => list.map(d => (d._id === doc._id ? doc : d)));
+            toast.error('Could not change the paper. Please try again.');
+        }
     }
 
     async function handleCreateNote() {
@@ -199,7 +219,17 @@ export default function CloudDocumentsPage() {
                                                     </>
                                                 )}
                                                 {doc.docType === 'Invoice' && doc.status !== 'draft' && (
-                                                    <a href={`/api/cloud/documents/${doc._id}/pdf`} target="_blank" rel="noreferrer" style={btnSmall}><FileDown size={14} aria-hidden="true" /> PDF</a>
+                                                    <>
+                                                        <select
+                                                            aria-label={`Paper for ${doc.docNumber}`}
+                                                            value={doc.paperSize === 'A5L' ? 'A5L' : 'A4'}
+                                                            onChange={e => changePaper(doc, e.target.value)}
+                                                            style={{ ...btnSmall, paddingRight: '6px' }}
+                                                        >
+                                                            {Object.entries(PAPER_SIZES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                                                        </select>
+                                                        <a href={`/api/cloud/documents/${doc._id}/pdf`} target="_blank" rel="noreferrer" style={btnSmall}><FileDown size={14} aria-hidden="true" /> PDF</a>
+                                                    </>
                                                 )}
                                                 {doc.docType !== 'CreditNote' && doc.docType !== 'DebitNote' && !(doc.docType === 'Invoice' && doc.status !== 'draft') && (
                                                     <Link href={`/cloud/dashboard/documents/new?edit=${doc._id}`} style={{ ...btnSmall, background: 'var(--accent-subtle)', color: 'var(--accent)' }}><Pencil size={14} aria-hidden="true" /> Edit</Link>

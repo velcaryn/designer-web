@@ -10,6 +10,7 @@ import { computeInvoice, resolveSupply, placeOfSupplyLabel, GST_STATES } from '@
 import { formatExpiry } from '@/lib/cloud/inventory/batches';
 import { unitFactor, unitChoices, packOf, perLineUnit, fromBaseQty } from '@/lib/cloud/inventory/units';
 import { PAPER_SIZES, BILL_TYPES } from '@/lib/cloud/invoice/settings';
+import { postalAddressText } from '@/lib/cloud/address';
 
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'AUD'];
 const UNITS = ['Nos', 'Pcs', 'Box', 'Set', 'Pack', 'Dozen', 'Carton', 'Roll', 'Kg', 'Litre', 'Metre'];
@@ -174,6 +175,7 @@ export default function CloudDocFormV2() {
     const [placeOfSupply, setPlaceOfSupply] = useState('');
     const [assignedOnIssue, setAssignedOnIssue] = useState(false);
     const [lockedDoc, setLockedDoc] = useState(null); // an issued invoice opened for editing
+    const [paperSaving, setPaperSaving] = useState(false);
 
     useEffect(() => {
         Promise.all([
@@ -512,13 +514,32 @@ export default function CloudDocFormV2() {
             customerCustomFields,
             sellerInfo: {
                 name: user?.businessName || '',
-                address: user?.contact?.address ? `${user.contact.address.line1 || ''}, ${user.contact.address.city || ''}, ${user.contact.address.state || ''} - ${user.contact.address.pin || ''}` : '',
+                address: postalAddressText(user?.contact?.address),
                 gstin: user?.contact?.gstin || '',
                 email: user?.contact?.email || user?.email || '',
                 phone: user?.contact?.phone || '',
                 state: user?.contact?.address?.state || '',
             }
         };
+    }
+
+    // Paper is a print option: on a draft it is saved with the invoice, on an
+    // issued one (whose amounts are locked) it is saved straight away.
+    async function choosePaper(size, layout) {
+        const nextLayout = size === 'A5L' ? 'wholesale' : (layout || printLayout);
+        setPaperSize(size);
+        setPrintLayout(nextLayout);
+        if (!lockedDoc || !editId) return;
+        setPaperSaving(true);
+        try {
+            const r = await fetch(`/api/cloud/documents/${editId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paperSize: size, printLayout: nextLayout }) });
+            if (!r.ok) throw new Error();
+            toast.success(`${lockedDoc.docNumber} will print on ${PAPER_SIZES[size].label}.`);
+        } catch {
+            toast.error('Could not change the paper. Please try again.');
+        } finally {
+            setPaperSaving(false);
+        }
     }
 
     async function handleSave(status) {
@@ -588,6 +609,41 @@ export default function CloudDocFormV2() {
 
             {/* Document Settings & References Card */}
             <Card title="Document Settings & References">
+                {docType === 'Invoice' && (
+                    <div style={{ marginBottom: '20px' }}>
+                        <span id="cdf-paper-label" style={labelStyle}>Paper</span>
+                        <div role="group" aria-labelledby="cdf-paper-label" style={{ display: 'inline-flex', flexWrap: 'wrap', border: '1px solid var(--border)', borderRadius: '10px', overflow: 'hidden' }}>
+                            {Object.entries(PAPER_SIZES).map(([key, p]) => {
+                                const on = paperSize === key;
+                                return (
+                                    <button
+                                        key={key} type="button" aria-pressed={on} disabled={paperSaving}
+                                        onClick={() => choosePaper(key)}
+                                        style={{ minHeight: '44px', padding: '8px 18px', border: 'none', borderLeft: key === 'A4' ? 'none' : '1px solid var(--border)', background: on ? 'var(--accent)' : 'var(--surface)', color: on ? 'var(--text-on-accent)' : 'var(--text-main)', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left' }}
+                                    >
+                                        <span style={{ display: 'block', fontSize: '13px', fontWeight: 700 }}>{p.label}</span>
+                                        <span style={{ display: 'block', fontSize: '11px', fontWeight: 500, opacity: 0.85 }}>{p.use}, {p.fits} lines a page</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        {paperSize === 'A4' && (
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginLeft: '14px', fontSize: '12px', color: 'var(--text-main)', verticalAlign: 'middle' }}>
+                                Layout
+                                <select value={printLayout} onChange={e => choosePaper('A4', e.target.value)} style={{ ...inputStyle, width: 'auto' }}>
+                                    <option value="wholesale">Wholesale (batch, expiry, MRP)</option>
+                                    <option value="standard">Standard</option>
+                                </select>
+                            </label>
+                        )}
+                        {paperSize === 'A5L' && lineItems.length > PAPER_SIZES.A5L.fits && (
+                            <p role="status" style={{ fontSize: '12px', color: 'var(--status-warning-fg)', margin: '6px 0 0' }}>
+                                This bill has {lineItems.length} lines; on A5 it runs to a second page. A4 keeps up to {PAPER_SIZES.A4.fits} on one.
+                            </p>
+                        )}
+                        {lockedDoc && <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '6px 0 0' }}>Paper can still be changed on an issued invoice; it is saved as you pick it.</p>}
+                    </div>
+                )}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '20px' }}>
                     <Field label="Document Type">
                         <select 
@@ -718,9 +774,9 @@ export default function CloudDocFormV2() {
                         GSTIN: {user?.contact?.gstin || '-'}<br />
                         Phone: {user?.contact?.phone || '-'}
                     </div>
-                    <div>
+                    <div style={{ whiteSpace: 'pre-line' }}>
                         Address:<br />
-                        {user?.contact?.address?.line1 ? `${user.contact.address.line1}, ${user.contact.address.city || ''}, ${user.contact.address.state || ''} - ${user.contact.address.pin || ''}` : '-'}
+                        {postalAddressText(user?.contact?.address) || '-'}
                     </div>
                     <div>
                         Authorized signatory:<br />
@@ -988,19 +1044,6 @@ export default function CloudDocFormV2() {
                                             {BILL_TYPES.map(b => <option key={b} value={b}>{b} bill</option>)}
                                         </select>
                                     </Field>
-                                    <Field label="Paper">
-                                        <select value={paperSize} onChange={e => { setPaperSize(e.target.value); if (e.target.value === 'A5L') setPrintLayout('wholesale'); }} style={inputStyle}>
-                                            {Object.entries(PAPER_SIZES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-                                        </select>
-                                    </Field>
-                                    {paperSize === 'A4' && (
-                                        <Field label="Layout">
-                                            <select value={printLayout} onChange={e => setPrintLayout(e.target.value)} style={inputStyle}>
-                                                <option value="wholesale">Wholesale (batch, expiry, MRP)</option>
-                                                <option value="standard">Standard</option>
-                                            </select>
-                                        </Field>
-                                    )}
                                 </>
                             )}
                         </div>

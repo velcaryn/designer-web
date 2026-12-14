@@ -60,6 +60,7 @@ const emptyForm = () => ({
     phone: '',
     gstin: '',
     line1: '',
+    line2: '',
     city: '',
     state: '',
     pin: '',
@@ -125,6 +126,7 @@ export default function CloudConfigPage() {
                     phone: t.contact?.phone || '',
                     gstin: t.contact?.gstin || '',
                     line1: t.contact?.address?.line1 || '',
+                    line2: t.contact?.address?.line2 || '',
                     city: t.contact?.address?.city || '',
                     state: t.contact?.address?.state || '',
                     pin: t.contact?.address?.pin || '',
@@ -205,6 +207,7 @@ export default function CloudConfigPage() {
                 gstin: form.gstin,
                 address: {
                     line1: form.line1,
+                    line2: form.line2,
                     city: form.city,
                     state: form.state,
                     pin: form.pin,
@@ -522,6 +525,17 @@ export default function CloudConfigPage() {
                                         onChange={e => setForm(p => ({ ...p, line1: e.target.value }))}
                                         placeholder="Door / Flat / Building No., Street name"
                                     />
+                                </div>
+                                <div className="vcfg-span">
+                                    <label className="vcfg-label" htmlFor="cfg-addr2">Landmark / Area</label>
+                                    <input
+                                        id="cfg-addr2"
+                                        className="vcfg-input"
+                                        value={form.line2}
+                                        onChange={e => setForm(p => ({ ...p, line2: e.target.value }))}
+                                        placeholder="e.g. Opp. Arunagiri Theatre"
+                                    />
+                                    <p className="vcfg-hint">Bills print the street on one line, then this with the city, state and PIN on the next.</p>
                                 </div>
                                 <div>
                                     <label className="vcfg-label" htmlFor="cfg-city">City</label>

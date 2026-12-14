@@ -6,6 +6,7 @@ import { sanitizeStr, sanitizeNum, DOC_TYPE_CODES } from '@/lib/erpHelpers';
 import { permissionDenied } from '@/lib/permissions';
 import { postNoteVoucher } from '@/lib/cloud/accounting/voucherEngine';
 import { postToLedger } from '@/lib/cloud/accounting/postingBridge';
+import { postalAddressText } from '@/lib/cloud/address';
 
 export const dynamic = 'force-dynamic';
 
@@ -130,7 +131,7 @@ export async function POST(req) {
             useUploadedLetterhead: tenant?.branding?.useUploadedLetterhead || false,
             sellerInfo: {
                 name: tenant?.businessName,
-                address: tenant?.contact?.address ? `${tenant.contact.address.line1}, ${tenant.contact.address.city}, ${tenant.contact.address.state} - ${tenant.contact.address.pin}` : '',
+                address: postalAddressText(tenant?.contact?.address),
                 phone: tenant?.contact?.phone || '',
                 email: tenant?.contact?.email || '',
                 gstin: tenant?.contact?.gstin || '',

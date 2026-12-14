@@ -81,6 +81,8 @@ export async function GET(req, context) {
         return new Response(pdfBuffer, {
             headers: {
                 'Content-Type': 'application/pdf',
+                // Paper can change after issue; never show a stale copy.
+                'Cache-Control': 'private, no-store',
                 'Content-Disposition': `${isDownload ? 'attachment' : 'inline'}; filename="${doc.docType || 'Document'}_${doc.docNumber || 'Draft'}.pdf"`,
             },
         });

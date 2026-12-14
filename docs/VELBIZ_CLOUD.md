@@ -134,7 +134,7 @@ financial-year numbering only.
 
 | Setting | What it does |
 |---|---|
-| Wholesale layout, paper size | `A5L` prints A5 landscape with the wholesale layout (`lib/templateEngine/wholesale.js`): batch, expiry, MRP, manufacturer, pack, free quantity, discount, GST by line and by rate, the buyer's drug licence, bank details. Each invoice can pick its own paper. |
+| Wholesale layout, paper size | `A5L` prints A5 landscape with the wholesale layout (`lib/templateEngine/wholesale.js`): batch, expiry, MRP, manufacturer, pack, free quantity, discount, GST by line and by rate, the buyer's drug licence, bank details. This is the default; each invoice picks its own paper with the switch at the top of the form, and an issued invoice can still change it from the Documents list (paper is a print option, not an amount). A5 landscape holds 4 item lines on the first page and A4 holds 28 (`PAPER_SIZES.fits`); longer bills run on, and the form says so. |
 | Columns | MRP, free quantity and line discount are defaults for a new invoice; each invoice turns them on or off, and an empty column is never printed. |
 | Numbering | `fy` gives `VCN-INV-26-27-0001` from an atomic counter in `erp_counters`, taken only when the invoice is issued, so drafts leave no gaps. The prefix is `branding.docPrefix`. No slashes, because the number is a URL path segment. |
 | Round off | The net amount is rounded to the rupee; the round off is stored, printed and posted to the Round Off ledger. |
@@ -156,6 +156,8 @@ whatever the browser sends:
   `check:invoice` reproduces a real supplier bill and 3000 random invoices.
 - Where line taxes differ from the slab total by a paisa, the paisa goes to
   the line whose rounding made it, so 1,500.00 at 5% prints 75.00, not 75.01.
+
+**The seller's address prints on two lines**: the street (`contact.address.line1`), then the landmark (`line2`), city, state and PIN, from `postalAddressText` in `lib/cloud/address.js`. Settings has a Landmark / Area field for `line2`; saving Settings used to drop it.
 
 **QR codes are drawn on the server** (`qrSvg` in `lib/pdfUtils.js`, from
 `qrcode-generator`), as inline SVG. They used to be fetched from a public QR

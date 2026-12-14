@@ -51,6 +51,7 @@ export async function PUT(req) {
                 gstin: String(contact.gstin || '').trim().toUpperCase().slice(0, 15),
                 address: {
                     line1: String(contact.address?.line1 || '').trim().slice(0, 200),
+                    line2: String(contact.address?.line2 || '').trim().slice(0, 200),
                     city: String(contact.address?.city || '').trim().slice(0, 100),
                     state: String(contact.address?.state || '').trim().slice(0, 100),
                     pin: String(contact.address?.pin || '').trim().slice(0, 15),

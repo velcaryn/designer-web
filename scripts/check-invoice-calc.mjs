@@ -23,7 +23,8 @@ import { buildTaxBlock, validateTaxBlock, taxBlockOf } from '../lib/cloud/accoun
 import { buildWholesaleHTML } from '../lib/templateEngine/wholesale.js';
 import { unitFactor, toBaseQty, fromBaseQty, perLineUnit, perBaseUnit, describeStock, sanitizePack } from '../lib/cloud/inventory/units.js';
 import { upiPayUri, qrSvg } from '../lib/pdfUtils.js';
-import { sanitizeMultiline, sanitizeUpiId } from '../lib/cloud/invoice/settings.js';
+import { sanitizeMultiline, sanitizeUpiId, PAPER_SIZES } from '../lib/cloud/invoice/settings.js';
+import { postalAddressText } from '../lib/cloud/address.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const failures = [];
@@ -175,6 +176,15 @@ const paise = (n) => Math.round(n * 100);
     const mixed = buildWholesaleHTML({ ...doc, lineItems: [{ ...doc.lineItems[0], qty: 500, unit: 'Pcs' }, { ...doc.lineItems[0], qty: 2, unit: 'Box' }, { ...doc.lineItems[0], qty: 50, unit: 'Pcs' }] });
     check(/550<span class="u">Pcs<\/span><span class="dot"> · <\/span>2<span class="u">Box<\/span>/.test(mixed), 'quantity total is per unit (550 Pcs · 2 Box), never 552');
     check(!/>Gross amount</.test(html), 'Gross amount row is left out when it equals the taxable value');
+
+    // The seller's address on two lines: street, then locality, city, state, PIN.
+    const addr = postalAddressText({ line1: '1st Floor, MAK Plaza, Door No. 2/11, Kuruguthurai Road,', line2: 'Opp. Arunagiri Theatre', city: 'Tirunelveli', state: 'Tamil Nadu', pin: '627006' });
+    check(addr === '1st Floor, MAK Plaza, Door No. 2/11, Kuruguthurai Road\nOpp. Arunagiri Theatre, Tirunelveli, Tamil Nadu - 627006', 'address prints street, then landmark, city, state and PIN', addr);
+    check(postalAddressText({ line1: 'Door 5, Main Road', city: 'Madurai', state: 'Tamil Nadu', pin: '625001' }) === 'Door 5, Main Road\nMadurai, Tamil Nadu - 625001', 'address without a landmark');
+    check(postalAddressText(null) === '' && postalAddressText({}) === '', 'no address prints nothing, not " ,  - "');
+    const twoLine = buildWholesaleHTML({ ...doc, sellerInfo: { ...doc.sellerInfo, address: addr } });
+    check(twoLine.includes('Kuruguthurai Road<br/>Opp. Arunagiri Theatre'), 'the wholesale layout breaks the address where it is stored');
+    check(PAPER_SIZES.A5L.fits >= 3 && PAPER_SIZES.A4.fits > PAPER_SIZES.A5L.fits, 'paper sizes say how many lines fit a page');
 }
 
 // ── 4b. Packs and loose units, UPI links, typed text ────────────────────────
