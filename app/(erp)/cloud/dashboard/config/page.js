@@ -10,9 +10,10 @@ import {
     Building2, MapPin, Palette, FileText,
     ShieldCheck, Sparkles, Users, Upload, Trash2,
     Check, ArrowRight, ExternalLink, KeyRound, Lock,
-    FileCheck2, ShieldAlert, PackageCheck
+    FileCheck2, ShieldAlert, PackageCheck, Plug
 } from 'lucide-react';
 import { INVENTORY_DEFAULTS, sanitizeInventorySettings } from '@/lib/cloud/inventory/batches';
+import IntegrationKeys from '@/components/cloud-app/config/IntegrationKeys';
 import { contact } from '@/config/site';
 
 const INDIAN_STATES = [
@@ -44,6 +45,7 @@ const SECTIONS = [
     { key: 'inventory', label: 'Batches & Expiry', icon: PackageCheck, blurb: 'Batch numbers and expiry dates on every stock movement.' },
     { key: 'appearance', label: 'Appearance', icon: Sparkles, blurb: 'Workspace color theme and navigation icon pack preferences.' },
     { key: 'security', label: 'Logins & Security', icon: Users, blurb: 'Account credentials and workspace authentication management.' },
+    { key: 'integrations', label: 'Integrations', icon: Plug, blurb: 'Keys for other systems that post into these books, such as Velcaryn Connect.' },
 ];
 
 const emptyForm = () => ({
@@ -899,6 +901,17 @@ export default function CloudConfigPage() {
 
                             <div className="vcfg-sub" style={{ marginTop: '28px' }}>Sidebar Icon Pack</div>
                             <IconPackPicker />
+                        </div>
+                    )}
+
+                    {/* Integrations: keys for Velcaryn Connect */}
+                    {activeSection === 'integrations' && (
+                        <div className="vcfg-card">
+                            <h2 className="vcfg-card__title">
+                                <Plug size={18} aria-hidden="true" />
+                                Integrations
+                            </h2>
+                            <IntegrationKeys />
                         </div>
                     )}
 

@@ -107,3 +107,33 @@ Every writer to `erp_stock_moves` goes through the second, and
   always be written off with a negative adjustment on that batch.
 - Index: `erp_stock_moves_item_batch` in `scripts/setup-indexes.cjs`.
 
+## Velcaryn Connect posts its books here
+
+A hospital on Velcaryn Connect can keep its books in VelBiz Cloud. Connect
+states its bills, payments, refunds and insurance settlements as balanced
+vouchers and posts them into the hospital's VelBiz Cloud company.
+
+- **The key.** Config, Integrations: an owner or admin with config and
+  accounting makes a key (`vbz_cnx_` and 32 random bytes), shown once. Only
+  its SHA-256 is stored (`erp_integration_keys`, unique on `keyHash`), with
+  its last four characters, who made it, when it was last used, and when it
+  was revoked. At most five live keys per company; a revoked key stops working
+  on its next use. Making and revoking are audited.
+- **The calls** (`app/api/cloud/integrations/connect`), each with
+  `Authorization: Bearer <key>`, rate limited per IP before the key is looked
+  at and per company after, and refused unless the company is active and its
+  plan includes accounting:
+  - `GET whoami` answers `{ tenant: { name } }`, so the hospital sees where its
+    books will go.
+  - `POST vouchers` takes `{ source: { system: 'velcaryn-connect', hospital },
+    vouchers: [...] }`, at most fifty and two megabytes a call, and answers
+    for each voucher: `posted`, `exists`, or `refused` with the reason.
+- **Each voucher** is checked (type, a real date, 2 to 60 entries, amounts to
+  the paisa that balance, a group this company has), given its ledgers (an
+  existing one of the same name in the same group is used, one in another
+  group refuses the voucher, a missing one is created), and posted through
+  the voucher engine with `sourceRef` `connect:<hospital>:<Connect's
+  reference>`, so the same voucher sent twice is one voucher.
+- **Fixed alongside:** `createLedger` built its duplicate-name check from the
+  name unescaped, so a name with brackets or a dot did not match itself and
+  the same ledger could be made twice.

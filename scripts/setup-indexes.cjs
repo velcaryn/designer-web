@@ -33,6 +33,10 @@ async function setupIndexes() {
 
     
     await db.collection('tenants').createIndex({ tenantId: 1 }, { unique: true, name: 'tenants_tenantId_unique' });
+    // Integration keys (Velcaryn Connect): found by the hash of the key, which
+    // must be unique. The app also creates these on first use.
+    await db.collection('erp_integration_keys').createIndex({ keyHash: 1 }, { unique: true, name: 'integration_key_hash_unique' });
+    await db.collection('erp_integration_keys').createIndex({ tenantId: 1, createdAt: -1 }, { name: 'integration_keys_tenant' });
     // Public onboarding (/api/cloud/onboarding) checked for a duplicate email
     // then inserted, which is a race under concurrent signups. This index is
     // the actual guarantee; the route catches E11000 and answers as though the
