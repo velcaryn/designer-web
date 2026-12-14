@@ -75,6 +75,43 @@ export async function PUT(req, context) {
                 const warehouse = await db.collection('erp_warehouses').findOne({ tenantId: user.tenantId, _id: new ObjectId(warehouseId) });
                 if (!warehouse) return NextResponse.json({ error: 'Warehouse not found.' }, { status: 404 });
 
+                /*
+                 * THE SUPPLIER'S BILL. Its number and date are what GSTR-2B
+                 * shows, so the purchase is booked against them, not against
+                 * our PO. Its net amount is what we owe: a supplier rounds to
+                 * the rupee, and posting our unrounded PO total would leave
+                 * their ledger a few paise short of every payment, for ever.
+                 * The difference goes to Round Off, and only while it is under
+                 * a rupee; anything larger means the bill and the PO disagree.
+                 * All optional: without a net amount the PO total posts.
+                 */
+                const rawBill = body.supplierBill && typeof body.supplierBill === 'object' ? body.supplierBill : {};
+                const supplierBill = {};
+                const billNo = sanitizeStr(rawBill.number, 60);
+                if (billNo) supplierBill.number = billNo;
+                if (rawBill.date) {
+                    const billDate = new Date(rawBill.date);
+                    if (Number.isNaN(billDate.getTime())) return NextResponse.json({ error: "The supplier's bill date is not a valid date." }, { status: 400 });
+                    if (billDate.getTime() > Date.now() + 36 * 3600e3) return NextResponse.json({ error: "The supplier's bill date is in the future." }, { status: 400 });
+                    supplierBill.date = billDate;
+                }
+                if (rawBill.amount !== undefined && rawBill.amount !== null && rawBill.amount !== '') {
+                    const billed = Math.round(Number(rawBill.amount) * 100);
+                    if (!Number.isFinite(billed) || billed <= 0) return NextResponse.json({ error: "The supplier's net amount must be a positive number." }, { status: 400 });
+                    const poPaise = Math.round(Number(existing.grandTotal || 0) * 100);
+                    const diff = billed - poPaise;
+                    if (Math.abs(diff) >= 100) {
+                        return NextResponse.json({
+                            error: `The bill's net amount (${(billed / 100).toFixed(2)}) differs from this PO (${(poPaise / 100).toFixed(2)}) by ${(Math.abs(diff) / 100).toFixed(2)}. Round off is under a rupee, so the PO does not match the bill: check its rates and quantities.`,
+                        }, { status: 400 });
+                    }
+                    supplierBill.amount = billed / 100;
+                    supplierBill.roundOff = diff / 100;
+                }
+                const receivedAt = new Date();
+                update.receivedAt = receivedAt;
+                if (Object.keys(supplierBill).length) update.supplierBill = supplierBill;
+
                 const catalog = await db.collection('tenant_products').find({ tenantId: user.tenantId }).toArray();
                 const byName = new Map(catalog.map(p => [p.name.trim().toLowerCase(), p]));
 
@@ -178,7 +215,7 @@ export async function PUT(req, context) {
                 }, () => postPurchaseVoucher(
                     db,
                     user.tenantId,
-                    { ...existing, receivedAt: new Date() },
+                    { ...existing, receivedAt, ...(update.supplierBill ? { supplierBill: update.supplierBill } : {}) },
                     vendorDoc || { name: existing.vendorName, _id: existing.vendorId },
                     user.username || user.email || user.sub
                 ));

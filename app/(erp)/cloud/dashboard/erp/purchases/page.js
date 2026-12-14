@@ -32,6 +32,7 @@ export default function PurchasesPage() {
     const [catalogMrp, setCatalogMrp] = useState({}); // lower-cased item name -> usual MRP from the Items list
     const [receiptRows, setReceiptRows] = useState({}); // lineIndex -> [{ batchNo, expiry, qty }]
     const [receiving, setReceiving] = useState(false);
+    const [supplierBill, setSupplierBill] = useState({ number: '', date: '', amount: '' });
 
     const [form, setForm] = useState({
         vendorId: '', notes: '', expectedDate: '', shippingAddress: '',
@@ -144,7 +145,14 @@ export default function PurchasesPage() {
         const rows = {};
         (order.lineItems || []).forEach((line, i) => { rows[i] = [{ batchNo: '', expiry: '', qty: line.qty, mrp: itemMrp(line) }]; });
         setReceiptRows(rows);
+        setSupplierBill({ number: '', date: '', amount: '' });
     }
+
+    // The supplier's net amount against this PO's total, in paise: under a
+    // rupee is round off, a rupee or more means the bill and the PO disagree.
+    const billDiffPaise = receivingOrder && supplierBill.amount !== ''
+        ? Math.round(Number(supplierBill.amount) * 100) - Math.round(Number(receivingOrder.grandTotal || 0) * 100)
+        : null;
 
     // A line is stocked only if its product matches an Items entry by name.
     // When the catalog could not be read, every line is treated as stocked.
@@ -167,6 +175,12 @@ export default function PurchasesPage() {
     async function confirmReceive() {
         if (!receiveWarehouseId) return toast.error('Select a warehouse to receive stock into.');
         const extra = { warehouseId: receiveWarehouseId };
+        if (billDiffPaise !== null && Math.abs(billDiffPaise) >= 100) return toast.error("The bill's net amount does not match this PO. Check its rates and quantities.");
+        extra.supplierBill = {
+            number: supplierBill.number.trim(),
+            date: supplierBill.date || undefined,
+            amount: supplierBill.amount === '' ? undefined : Number(supplierBill.amount),
+        };
         if (stockSettings.batchTracking) {
             const receipt = [];
             for (const [i, line] of (receivingOrder.lineItems || []).entries()) {
@@ -458,6 +472,39 @@ export default function PurchasesPage() {
                                 </select>
                                 {warehouses.length === 0 && <span style={{ fontSize: 11, color: '#dc2626' }}>No warehouses yet - add one under Inventory first.</span>}
                             </label>
+
+                            <fieldset style={{ marginTop: 20, border: '1px solid var(--border)', borderRadius: 8, padding: '12px 14px 14px' }}>
+                                <legend style={{ fontWeight: 700, fontSize: 14, color: 'var(--text-main)', padding: '0 6px' }}>Supplier&apos;s bill</legend>
+                                <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: '0 0 10px' }}>
+                                    The purchase is booked against the bill&apos;s number and date, as GSTR-2B shows it. The net amount is what you owe; any round off under a rupee is posted to Round Off.
+                                </p>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+                                    {[
+                                        { key: 'number', label: 'Bill number', type: 'text', placeholder: 'e.g. SH1881' },
+                                        { key: 'date', label: 'Bill date', type: 'date' },
+                                        { key: 'amount', label: 'Net amount on the bill', type: 'number', placeholder: Number(receivingOrder.grandTotal || 0).toFixed(2) },
+                                    ].map(f => (
+                                        <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-main)' }}>{f.label}</span>
+                                            <input
+                                                type={f.type}
+                                                step={f.type === 'number' ? '0.01' : undefined}
+                                                min={f.type === 'number' ? '0' : undefined}
+                                                value={supplierBill[f.key]}
+                                                placeholder={f.placeholder}
+                                                onChange={e => setSupplierBill(prev => ({ ...prev, [f.key]: e.target.value }))}
+                                                style={{ border: '1.5px solid var(--border-strong)', borderRadius: 8, padding: '9px 11px', fontSize: 14, fontFamily: 'inherit', background: 'var(--surface-sunken)', color: 'var(--text-main)' }}
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+                                <div style={{ fontSize: 12.5, marginTop: 8, color: billDiffPaise !== null && Math.abs(billDiffPaise) >= 100 ? 'var(--status-danger-fg)' : 'var(--text-muted)' }}>
+                                    PO total {Number(receivingOrder.grandTotal || 0).toFixed(2)}
+                                    {billDiffPaise === null ? '. Leave the net amount empty to book the PO total.'
+                                        : Math.abs(billDiffPaise) >= 100 ? `. The bill differs by ${(Math.abs(billDiffPaise) / 100).toFixed(2)}, more than round off: the PO does not match it.`
+                                            : `, round off ${billDiffPaise >= 0 ? '+' : '-'}${(Math.abs(billDiffPaise) / 100).toFixed(2)}, payable ${Number(supplierBill.amount).toFixed(2)}.`}
+                                </div>
+                            </fieldset>
 
                             {stockSettings.batchTracking && (
                                 <div style={{ marginTop: 20 }}>

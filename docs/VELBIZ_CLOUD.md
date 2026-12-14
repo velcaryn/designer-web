@@ -152,6 +152,15 @@ every report, and `check:invoice` refuses an invoice query that filters
 Invoices saved before this (`calcVersion` absent) keep their stored totals;
 they are re-priced for display only.
 
+**Purchases are booked against the supplier's bill.** Receiving a PO asks for
+the bill's number, date and net amount. The vendor is credited the net amount
+(what you will pay), the difference from the PO total goes to Round Off, and a
+difference of a rupee or more is refused because then the PO does not match
+the bill. The voucher is dated the bill date and its reference is the bill
+number, so it lines up with GSTR-2B. The GST summary counts input tax from
+received orders only, in the month of the bill; output tax comes from each
+invoice's stored rate slabs, so bill discounts and freight are included.
+
 ## Velcaryn Connect posts its books here
 
 A hospital on Velcaryn Connect can keep its books in VelBiz Cloud. Connect

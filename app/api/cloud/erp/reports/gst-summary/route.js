@@ -33,15 +33,32 @@ export async function GET(req) {
                 tenantId, docType: 'Invoice', status: { $nin: ['draft', 'cancelled'] },
                 createdAt: { $gte: periodStart, $lt: periodEnd },
             }).toArray(),
+            // Input credit exists once the goods and the supplier's bill have
+            // arrived, so only received orders count, in the month of the
+            // supplier's bill (as GSTR-2B has it), else of the receipt.
             db.collection('erp_purchase_orders').find({
-                tenantId, status: { $in: ['confirmed', 'received', 'billed', 'paid'] },
-                createdAt: { $gte: periodStart, $lt: periodEnd },
-            }).toArray(),
+                tenantId, status: { $in: ['received', 'billed', 'paid'] },
+                createdAt: { $lt: periodEnd },
+            }).toArray().then(list => list.filter(po => {
+                const when = new Date(po.supplierBill?.date || po.receivedAt || po.createdAt);
+                return when >= periodStart && when < periodEnd;
+            })),
         ]);
 
         const outputByRate = {};
         let outputTaxTotal = 0;
         for (const inv of invoices) {
+            // An invoice priced on the server stores its tax per rate exactly,
+            // after bill discount and with freight; re-deriving it from line
+            // prices would miss both.
+            if (inv.calcVersion >= 2 && Array.isArray(inv.taxSlabs)) {
+                for (const slab of inv.taxSlabs) {
+                    const key = `${slab.rate || 0}%`;
+                    outputByRate[key] = (outputByRate[key] || 0) + (slab.tax || 0);
+                    outputTaxTotal += slab.tax || 0;
+                }
+                continue;
+            }
             for (const line of inv.lineItems || []) {
                 const lineTax = (line.totalPrice || 0) * (line.taxRate || 0) / 100;
                 const key = `${line.taxRate || 0}%`;
@@ -61,11 +78,15 @@ export async function GET(req) {
             }
         }
 
+        // Sums of paise-exact figures still pick up float noise (0.1 + 0.2);
+        // a filing view shows rupees and paise.
+        const r2 = n => Math.round(n * 100) / 100;
+        const r2map = m => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, r2(v)]));
         return NextResponse.json({
             period: { month, year },
-            outputTax: { total: outputTaxTotal, byRate: outputByRate, invoiceCount: invoices.length },
-            inputTax: { total: inputTaxTotal, byRate: inputByRate, poCount: purchaseOrders.length },
-            netPayable: outputTaxTotal - inputTaxTotal,
+            outputTax: { total: r2(outputTaxTotal), byRate: r2map(outputByRate), invoiceCount: invoices.length },
+            inputTax: { total: r2(inputTaxTotal), byRate: r2map(inputByRate), poCount: purchaseOrders.length },
+            netPayable: r2(outputTaxTotal - inputTaxTotal),
         });
     } catch (err) {
         return NextResponse.json({ error: safeCloudError(err, 'GET /api/cloud/erp/reports/gst-summary') }, { status: 500 });
