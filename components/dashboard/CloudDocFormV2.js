@@ -6,18 +6,25 @@ import { useCloudUser } from '@/app/(erp)/cloud/dashboard/layout';
 import CloudDocPDFPreview from './CloudDocPDFPreview';
 import { normalizePhone } from '@/lib/phone';
 import { contact } from '@/config/site';
+import { computeInvoice, resolveSupply, placeOfSupplyLabel, GST_STATES } from '@/lib/cloud/invoice/calc';
+import { formatExpiry } from '@/lib/cloud/inventory/batches';
+import { PAPER_SIZES, BILL_TYPES } from '@/lib/cloud/invoice/settings';
 
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'AUD'];
 const UNITS = ['Nos', 'Pcs', 'Box', 'Set', 'Pack', 'Dozen', 'Carton', 'Roll', 'Kg', 'Litre', 'Metre'];
 
 function newLineItem() {
-    return { product: '', hsnCode: '', description: '', qty: 1, unit: 'Nos', unitPrice: 0, taxRate: 18, totalPrice: 0 };
+    return {
+        itemId: null, product: '', hsnCode: '', description: '', manufacturer: '', pack: '',
+        batchNo: '', expiryDate: null, mrp: 0,
+        qty: 1, freeQty: 0, unit: 'Nos', unitPrice: 0, discountPct: 0, taxRate: 18, totalPrice: 0,
+    };
 }
 
 function Card({ title, children, accent }) {
     return (
-        <div style={{ background: 'white', border: '1px solid #e5e7eb', borderRadius: '10px', marginBottom: '20px', overflow: 'hidden', boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
-            <div style={{ background: accent || '#f8fafc', borderBottom: '1px solid #e5e7eb', padding: '11px 20px', fontSize: '13px', fontWeight: 700, color: 'var(--secondary-color)' }}>
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '10px', marginBottom: '20px', overflow: 'hidden', boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
+            <div style={{ background: accent || 'var(--surface-sunken)', borderBottom: '1px solid var(--border)', padding: '11px 20px', fontSize: '13px', fontWeight: 700, color: 'var(--text-main)' }}>
                 {title}
             </div>
             <div style={{ padding: '20px' }}>{children}</div>
@@ -40,10 +47,10 @@ function TotalRow({ label, value, bold, accent, color }) {
             display: 'flex', justifyContent: 'space-between',
             padding: '9px 14px',
             background: accent ? 'var(--secondary-color)' : 'transparent',
-            borderBottom: '1px solid #f1f5f9',
+            borderBottom: '1px solid var(--border)',
             fontWeight: bold ? 700 : 400,
             fontSize: bold ? '14px' : '13px',
-            color: accent ? 'white' : color || '#374151',
+            color: accent ? 'white' : color || 'var(--text-main)',
         }}>
             <span>{label}</span><span>{value}</span>
         </div>
@@ -146,6 +153,24 @@ export default function CloudDocFormV2() {
     const [templateId, setTemplateId] = useState('');
     const [taxProfiles, setTaxProfiles] = useState([]);
 
+    // Invoicing settings (Settings > Invoicing) and the stock picture, so the
+    // form can offer batches and print options. Every amount shown here is
+    // worked out by lib/cloud/invoice/calc.js, the same code the server runs
+    // again on save; the server never trusts these totals.
+    const [invCfg, setInvCfg] = useState(null);
+    const [stockCfg, setStockCfg] = useState({ batchTracking: false, expiryTracking: false });
+    const [warehouses, setWarehouses] = useState([]);
+    const [warehouseId, setWarehouseId] = useState('');
+    const [batchLevels, setBatchLevels] = useState([]);
+    const [columns, setColumns] = useState({ freeQty: false, lineDiscount: false, mrp: true });
+    const [billType, setBillType] = useState('Credit');
+    const [paperSize, setPaperSize] = useState('A4');
+    const [printLayout, setPrintLayout] = useState('standard');
+    const [freightAmount, setFreightAmount] = useState(0);
+    const [placeOfSupply, setPlaceOfSupply] = useState('');
+    const [assignedOnIssue, setAssignedOnIssue] = useState(false);
+    const [lockedDoc, setLockedDoc] = useState(null); // an issued invoice opened for editing
+
     useEffect(() => {
         Promise.all([
             fetch('/api/cloud/items').then(r => r.json()),
@@ -153,7 +178,25 @@ export default function CloudDocFormV2() {
             fetch('/api/cloud/templates').then(r => r.json()),
             fetch('/api/cloud/erp/config/tax-profiles').then(r => r.ok ? r.json() : { profiles: [] }).catch(() => ({ profiles: [] })),
             fetch('/api/cloud/documents').then(r => r.json()).catch(() => ({ documents: [] })),
-        ]).then(([itemsData, clientsData, templatesData, taxData, docsData]) => {
+            fetch('/api/cloud/erp/sales/invoice-settings').then(r => r.ok ? r.json() : null).catch(() => null),
+            fetch('/api/cloud/erp/inventory/warehouses').then(r => r.ok ? r.json() : null).catch(() => null),
+            // Needs the Inventory module; without it the batch picker is not
+            // offered and the server issues earliest expiry first on its own.
+            fetch('/api/cloud/erp/inventory/stock').then(r => r.ok ? r.json() : null).catch(() => null),
+        ]).then(([itemsData, clientsData, templatesData, taxData, docsData, billData, whData, stockData]) => {
+            const cfg = billData?.settings || null;
+            setInvCfg(cfg);
+            if (cfg && !editId) {
+                setColumns({ freeQty: !!cfg.showFreeQty, lineDiscount: !!cfg.showLineDiscount, mrp: cfg.showMrp !== false });
+                setBillType(cfg.defaultBillType || 'Credit');
+                setPaperSize(cfg.paperSize || 'A4');
+                setPrintLayout(cfg.wholesaleLayout || cfg.paperSize === 'A5L' ? 'wholesale' : 'standard');
+            }
+            const whs = whData?.warehouses || [];
+            setWarehouses(whs);
+            setWarehouseId(prev => prev || (whs.find(w => w.isDefault) || whs[0])?._id || '');
+            if (stockData?.settings) setStockCfg(stockData.settings);
+            setBatchLevels(stockData?.batchLevels || []);
             setItems(itemsData.items || []);
             setClients(clientsData.clients || []);
             setTaxProfiles(taxData.profiles || []);
@@ -174,6 +217,7 @@ export default function CloudDocFormV2() {
                 .then(r => r.json())
                 .then(data => {
                     if (data.nextNumber) setDocNumber(data.nextNumber);
+                    setAssignedOnIssue(!!data.assignedOnIssue);
                 }).catch(() => {});
         }
     }, [docType, editId]);
@@ -190,6 +234,7 @@ export default function CloudDocFormV2() {
                         if (editId) {
                             setDocType(d.docType || 'Invoice');
                             setDocNumber(d.docNumber || '');
+                            if (d.docType === 'Invoice' && d.status !== 'draft') setLockedDoc(d);
                         } else {
                             setDocType('Invoice');
                         }
@@ -203,10 +248,19 @@ export default function CloudDocFormV2() {
                             email: d.customer?.email || '',
                             address: d.customer?.address || '',
                             gstin: d.customer?.gstin || '',
+                            drugLicenceNo: d.customer?.drugLicenceNo || '',
+                            registrationNo: d.customer?.registrationNo || '',
                             country: d.customer?.country || 'India'
                         });
                         setShippingAddress(d.shippingAddress || { sameAsBilling: true });
-                        setLineItems(d.lineItems || [newLineItem()]);
+                        setLineItems((d.lineItems || []).length ? d.lineItems.map(l => ({ ...newLineItem(), ...l })) : [newLineItem()]);
+                        if (d.columns) setColumns(c => ({ ...c, ...d.columns }));
+                        if (d.billType) setBillType(d.billType);
+                        if (d.paperSize) setPaperSize(d.paperSize);
+                        if (d.printLayout) setPrintLayout(d.printLayout);
+                        setFreightAmount(d.freightAmount || 0);
+                        if (d.warehouseId) setWarehouseId(d.warehouseId);
+                        if (d.placeOfSupply && !d.customer?.gstin) setPlaceOfSupply(d.placeOfSupply);
                         setIsInterState(d.taxType === 'IGST');
                         setDiscountType(d.discountType === 'flat' ? 'flat' : 'percent');
                         setDiscountRate((d.discountType === 'flat' ? d.discountFlatValue : d.discountRate) || 0);
@@ -249,9 +303,24 @@ export default function CloudDocFormV2() {
                 email: c.email || '',
                 address: c.address || '',
                 gstin: c.gstin || '',
+                drugLicenceNo: c.drugLicenceNo || '',
+                registrationNo: c.registrationNo || '',
                 country: c.country || 'India'
             });
         }
+    }
+
+    // Batches of an item on hand in the chosen warehouse, earliest expiry first
+    // (the stock endpoint already sorts them that way).
+    const stockLinked = !!invCfg?.issueStockOnInvoice && docType === 'Invoice';
+    const batchPicker = stockLinked && stockCfg.batchTracking;
+    const showBatchCols = docType === 'Invoice' && (batchPicker || printLayout === 'wholesale' || !!invCfg?.wholesaleLayout);
+    function batchesFor(itemId) {
+        if (!itemId) return [];
+        return batchLevels.filter(b => b.itemId === itemId && b.warehouseId === warehouseId && b.qty > 0 && b.batchNo);
+    }
+    function firstUsableBatch(itemId) {
+        return batchesFor(itemId).find(b => b.status !== 'expired') || null;
     }
 
     // Line item modifiers
@@ -263,12 +332,28 @@ export default function CloudDocFormV2() {
             if (field === 'product') {
                 const matched = items.find(it => it.name.toLowerCase() === value.toLowerCase().trim());
                 if (matched) {
+                    updated[idx].itemId = matched.itemId || null;
                     updated[idx].hsnCode = matched.hsnCode || '';
                     updated[idx].unit = matched.unit || 'Nos';
                     updated[idx].unitPrice = matched.defaultUnitPrice || 0;
-                    updated[idx].taxRate = matched.taxRate || 18;
-                    updated[idx].totalPrice = (parseFloat(updated[idx].qty) || 0) * (matched.defaultUnitPrice || 0);
+                    updated[idx].taxRate = matched.taxRate ?? 18;
+                    updated[idx].manufacturer = matched.manufacturer || '';
+                    updated[idx].pack = matched.pack || '';
+                    updated[idx].mrp = matched.mrp || 0;
+                    // Earliest-expiry batch that is not expired, as the default.
+                    const first = batchPicker ? firstUsableBatch(matched.itemId) : null;
+                    updated[idx].batchNo = first?.batchNo || '';
+                    updated[idx].expiryDate = first?.expiryDate || null;
+                    if (first?.mrp) updated[idx].mrp = first.mrp;
+                } else {
+                    updated[idx].itemId = null;
                 }
+            }
+
+            if (field === 'batchNo' && batchPicker) {
+                const lot = batchesFor(updated[idx].itemId).find(b => b.batchNo === value);
+                updated[idx].expiryDate = lot?.expiryDate || null;
+                if (lot?.mrp) updated[idx].mrp = lot.mrp;
             }
             
             // Tax Configuration (Phase 7c): typing/changing an HSN code auto-applies the
@@ -302,48 +387,27 @@ export default function CloudDocFormV2() {
         });
     }
 
-    // Pricing maths
-    const subtotal = lineItems.reduce((s, i) => s + (i.totalPrice || 0), 0);
-    // A flat-amount discount is applied line-by-line as a percentage anyway (so it can be
-    // distributed proportionally across items for tax purposes) - this just converts
-    // whichever the user typed into that common "effective %" the rest of the maths uses.
-    // Capped at the subtotal so a flat discount larger than the bill can't go negative.
-    const effectiveDiscountRate = discountType === 'flat'
-        ? (subtotal > 0 ? (Math.min(discountRate, subtotal) / subtotal) * 100 : 0)
-        : discountRate;
-    const discountAmount = subtotal * (effectiveDiscountRate / 100);
-    const afterDiscount = subtotal - discountAmount;
-
-    // Tax calculation per item
-    let totalTaxAmount = 0;
-    const taxBreakdown = {}; // e.g. { "18": { taxable: 1000, cgst: 90, sgst: 90, igst: 0 } }
-
-    lineItems.forEach(item => {
-        const itemTaxRate = parseFloat(item.taxRate) || 0;
-        if (itemTaxRate > 0) {
-            // Apply proportional discount to item
-            const itemDiscount = (item.totalPrice || 0) * (effectiveDiscountRate / 100);
-            const itemTaxable = (item.totalPrice || 0) - itemDiscount;
-            const itemTax = itemTaxable * (itemTaxRate / 100);
-            totalTaxAmount += itemTax;
-            
-            if (!taxBreakdown[itemTaxRate]) {
-                taxBreakdown[itemTaxRate] = { taxable: 0, cgst: 0, sgst: 0, igst: 0, totalTax: 0 };
-            }
-            taxBreakdown[itemTaxRate].taxable += itemTaxable;
-            taxBreakdown[itemTaxRate].totalTax += itemTax;
-            
-            if (isInterState) {
-                taxBreakdown[itemTaxRate].igst += itemTax;
-            } else {
-                taxBreakdown[itemTaxRate].cgst += (itemTax / 2);
-                taxBreakdown[itemTaxRate].sgst += (itemTax / 2);
-            }
-        }
+    // Pricing maths: the shared calculator, the same one the server runs.
+    const supply = resolveSupply({
+        sellerGstin: user?.contact?.gstin,
+        sellerState: user?.contact?.address?.state,
+        buyerGstin: customer.gstin,
+        placeOfSupply: placeOfSupply || null,
+        fallbackInterState: isInterState,
     });
-
-    const grandTotal = Math.round(afterDiscount + totalTaxAmount);
-    const roundOff = grandTotal - (afterDiscount + totalTaxAmount);
+    const priced = computeInvoice({
+        lines: lineItems,
+        billDiscount: { type: discountType, value: discountRate },
+        freight: { amount: freightAmount },
+        interState: supply.interState,
+        roundOff: invCfg ? invCfg.roundOff !== false : true,
+    });
+    const t = priced.totals;
+    const subtotal = t.subtotal;
+    const discountAmount = t.billDiscountAmount;
+    const grandTotal = t.grandTotal;
+    const roundOff = t.roundOff;
+    const buyerHasGstin = /^\d{2}[A-Z0-9]{13}$/.test(String(customer.gstin || '').trim().toUpperCase());
 
     function buildPayload() {
         return {
@@ -353,23 +417,45 @@ export default function CloudDocFormV2() {
             customer,
             shippingAddress,
             orderReferences,
-            lineItems,
+            // Priced lines and totals, for the preview. On save the server
+            // recomputes all of them from qty, rate, discount and GST rate.
+            lineItems: priced.lines,
+            taxSlabs: priced.slabs,
+            calcVersion: 2,
             currency,
             validity,
+            grossTotal: t.grossTotal,
+            lineDiscountTotal: t.lineDiscountTotal,
             subtotal,
-            taxRate: 0, // In V2, tax is per item. We set global to 0 so legacy code doesn't double tax if it reads it.
-            taxType: isInterState ? 'IGST' : 'CGST_SGST', // For compatibility
-            taxAmount: totalTaxAmount,
-            // discountRate is always saved as the effective percentage so anything else
-            // rendering this doc (the PDF engine, the public view) doesn't need to know
-            // about discount types - discountType/discountFlatValue exist purely so
-            // re-opening this document for editing can show what was actually typed.
-            discountRate: parseFloat(effectiveDiscountRate.toFixed(4)) || 0,
+            taxRate: 0,
+            taxType: supply.interState ? 'IGST' : 'CGST_SGST',
+            interState: supply.interState,
+            placeOfSupply: supply.placeOfSupply || placeOfSupply || '',
+            placeOfSupplyLabel: placeOfSupplyLabel(supply.placeOfSupply),
+            taxAmount: t.taxTotal,
+            cgstTotal: t.cgstTotal,
+            sgstTotal: t.sgstTotal,
+            igstTotal: t.igstTotal,
+            totalTaxable: t.taxableTotal,
+            discountRate: discountType === 'percent' ? (parseFloat(discountRate) || 0) : 0,
             discountType,
             discountFlatValue: discountType === 'flat' ? (parseFloat(discountRate) || 0) : 0,
             discountAmount,
+            freightAmount: t.freightAmount,
+            freightTaxRate: t.freightTaxRate,
+            freightTax: t.freightTax,
             grandTotal,
             roundOff,
+            totalQty: t.totalQty,
+            totalFreeQty: t.totalFreeQty,
+            billType,
+            paperSize,
+            printLayout: paperSize === 'A5L' ? 'wholesale' : printLayout,
+            columns,
+            warehouseId: warehouseId || null,
+            bank: invCfg?.bank || null,
+            footerNote: invCfg?.footerNote || '',
+            createdAt: new Date().toISOString(),
             notes,
             termsList: includeTerms ? termsList : [],
             hideDocumentDetails,
@@ -397,7 +483,8 @@ export default function CloudDocFormV2() {
                 address: user?.contact?.address ? `${user.contact.address.line1 || ''}, ${user.contact.address.city || ''}, ${user.contact.address.state || ''} - ${user.contact.address.pin || ''}` : '',
                 gstin: user?.contact?.gstin || '',
                 email: user?.contact?.email || user?.email || '',
-                phone: user?.contact?.phone || ''
+                phone: user?.contact?.phone || '',
+                state: user?.contact?.address?.state || '',
             }
         };
     }
@@ -405,11 +492,14 @@ export default function CloudDocFormV2() {
     async function handleSave(status) {
         if (!customer.name.trim()) { toast.error('Please enter customer name.'); return; }
         if (lineItems.some(i => !i.product.trim())) { toast.error('Please specify a product name for all rows.'); return; }
-        if (!docNumber.trim()) { toast.error('Please enter document number.'); return; }
+        if (!assignedOnIssue && !docNumber.trim()) { toast.error('Please enter document number.'); return; }
+        if (lockedDoc) { toast.error('This invoice has been issued. Cancel it or issue a credit note to change it.'); return; }
+        if (status === 'sent' && docType === 'Invoice' && stockLinked && !warehouseId) { toast.error('Choose the warehouse this invoice is issued from.'); return; }
 
         setIsSaving(true);
         try {
             const payload = buildPayload();
+            if (assignedOnIssue && !editId) payload.docNumber = '';
             const url = editId ? `/api/cloud/documents/${editId}` : '/api/cloud/documents';
             const method = editId ? 'PUT' : 'POST';
 
@@ -423,10 +513,11 @@ export default function CloudDocFormV2() {
 
             const finalNum = data.docNumber || docNumber;
             if (status === 'sent' && finalNum) {
-                toast.success(`${docType} ${finalNum} saved and marked sent!`);
+                toast.success(`${docType} ${finalNum} issued for ${currency} ${Number(data.grandTotal ?? grandTotal).toFixed(2)}.`);
             } else {
                 toast.success(`${docType} draft saved.`);
             }
+            (data.warnings || []).forEach(w => toast.error(w, { duration: 8000 }));
             router.push('/cloud/dashboard/documents');
         } catch { toast.error('Network error.'); }
         finally { setIsSaving(false); }
@@ -456,6 +547,13 @@ export default function CloudDocFormV2() {
                 </div>
             </div>
 
+            {lockedDoc && (
+                <div role="status" style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 16px', marginBottom: 20, fontSize: 13.5, lineHeight: 1.5 }}>
+                    <strong>{lockedDoc.docNumber} has been issued{lockedDoc.status === 'cancelled' ? ' and cancelled' : ''}.</strong>{' '}
+                    Its amounts are in the books and its goods have left stock, so it cannot be edited. To change it, cancel it from the Documents list and raise a new one, or issue a credit or debit note against it.
+                </div>
+            )}
+
             {/* Document Settings & References Card */}
             <Card title="Document Settings & References">
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '20px' }}>
@@ -479,10 +577,12 @@ export default function CloudDocFormV2() {
                     </Field>
                     <Field label={docType === 'Invoice' ? 'Invoice Number' : 'Quotation Number'}>
                         <input 
-                            value={docNumber} 
+                            value={assignedOnIssue && !editId ? `${docNumber} (on issue)` : docNumber} 
                             onChange={e => setDocNumber(e.target.value)} 
                             style={inputStyle} 
                             placeholder="e.g. prefix-INV-0001"
+                            readOnly={assignedOnIssue || (!!editId && docType === 'Invoice' && invCfg?.numbering === 'fy')}
+                            title={assignedOnIssue ? 'Numbered by financial year: the number is taken when the invoice is issued, so the series has no gaps.' : undefined}
                         />
                     </Field>
                     <Field label="Currency">
@@ -533,18 +633,18 @@ export default function CloudDocFormV2() {
                                 (d.customer?.company || '').toLowerCase().includes(q)
                             ).slice(0, 8);
                             return (
-                                <div style={{ position: 'absolute', zIndex: 20, top: '100%', left: 0, right: 0, background: 'white', border: '1px solid #e2e8f0', borderRadius: '8px', marginTop: '4px', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', maxHeight: '260px', overflowY: 'auto' }}>
+                                <div style={{ position: 'absolute', zIndex: 20, top: '100%', left: 0, right: 0, background: 'var(--surface-raised)', border: '1px solid var(--border)', borderRadius: '8px', marginTop: '4px', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', maxHeight: '260px', overflowY: 'auto' }}>
                                     {matches.length === 0 ? (
-                                        <div style={{ padding: '12px 14px', fontSize: '13px', color: '#94a3b8' }}>No sent quotations match &ldquo;{quoteSearch}&rdquo;.</div>
+                                        <div style={{ padding: '12px 14px', fontSize: '13px', color: 'var(--text-muted)' }}>No sent quotations match &ldquo;{quoteSearch}&rdquo;.</div>
                                     ) : matches.map(d => (
                                         <button
                                             key={d._id}
                                             type="button"
                                             onMouseDown={() => router.push(`/cloud/dashboard/documents/new?convert=${d._id}`)}
-                                            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 14px', border: 'none', borderBottom: '1px solid #f1f5f9', background: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+                                            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 14px', border: 'none', borderBottom: '1px solid var(--border)', background: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
                                         >
                                             <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--secondary-color)' }}>{d.docNumber}</div>
-                                            <div style={{ fontSize: '12px', color: '#6b7280' }}>{d.customer?.name || 'No customer'}{d.customer?.company ? ` (${d.customer.company})` : ''}</div>
+                                            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{d.customer?.name || 'No customer'}{d.customer?.company ? ` (${d.customer.company})` : ''}</div>
                                         </button>
                                     ))}
                                 </div>
@@ -555,7 +655,7 @@ export default function CloudDocFormV2() {
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
                     <h4 style={{ ...sectionHeadingStyle, margin: 0 }}>Order & Transport References</h4>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: '#4b5563', cursor: 'pointer', fontWeight: 600 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--text-muted)', cursor: 'pointer', fontWeight: 600 }}>
                         <input type="checkbox" checked={hideDocumentDetails} onChange={e => setHideDocumentDetails(e.target.checked)} />
                         Hide Document Details Box on Print
                     </label>
@@ -579,7 +679,7 @@ export default function CloudDocFormV2() {
             </Card>
 
             {/* Seller profile block (onboarded data + custom tags) */}
-            <Card title={`Seller - ${user?.businessName || 'My Business'}`} accent="#ede9fe">
+            <Card title={`Seller - ${user?.businessName || 'My Business'}`} accent="var(--accent-subtle)">
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', fontSize: '13px', color: 'var(--text-main)', lineHeight: 1.7 }}>
                     <div>
                         <strong style={{ color: 'var(--primary-color)' }}>{user?.businessName}</strong><br />
@@ -598,16 +698,16 @@ export default function CloudDocFormV2() {
                 </div>
 
                 {/* Custom Seller Fields */}
-                <div style={{ marginTop: '16px', borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>
+                <div style={{ marginTop: '16px', borderTop: '1px solid var(--border)', paddingTop: '16px' }}>
                     <h4 style={{ fontSize: '12px', fontWeight: 700, color: 'var(--secondary-color)', marginBottom: '10px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Custom Seller Tags</h4>
                     {sellerCustomFields.map((field, idx) => (
                         <div key={idx} style={{ display: 'flex', gap: '10px', marginBottom: '8px', alignItems: 'center' }}>
                             <input style={{ ...inputStyle, width: '180px' }} placeholder="Tag Name (e.g. Bank Acc)" value={field.label} onChange={e => updateListItem(setSellerCustomFields, idx, 'label', e.target.value)} />
                             <input style={inputStyle} placeholder="Value" value={field.value} onChange={e => updateListItem(setSellerCustomFields, idx, 'value', e.target.value)} />
-                            <button type="button" onClick={() => removeFromList(setSellerCustomFields, idx)} style={{ color: '#ef4444', border: 'none', background: 'none', cursor: 'pointer', fontSize: '15px' }}>✕</button>
+                            <button type="button" onClick={() => removeFromList(setSellerCustomFields, idx)} style={{ color: 'var(--status-danger-fg)', border: 'none', background: 'none', cursor: 'pointer', fontSize: '15px' }}>✕</button>
                         </div>
                     ))}
-                    <button type="button" onClick={() => addToList(setSellerCustomFields, { label: '', value: '' })} style={{ background: 'var(--bg-light)', color: 'var(--primary-color)', border: '1px solid #cbd5e1', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 600 }}>+ Add Seller Tag</button>
+                    <button type="button" onClick={() => addToList(setSellerCustomFields, { label: '', value: '' })} style={{ background: 'var(--bg-light)', color: 'var(--primary-color)', border: '1px solid var(--border)', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 600 }}>+ Add Seller Tag</button>
                 </div>
             </Card>
 
@@ -627,17 +727,23 @@ export default function CloudDocFormV2() {
                     <Field label="Phone"><input value={customer.phone || ''} onChange={e => setCustomer(p => ({ ...p, phone: e.target.value }))} onBlur={e => setCustomer(p => ({ ...p, phone: normalizePhone(e.target.value) }))} style={inputStyle} placeholder={contact.phonePlaceholder} /></Field>
                     <Field label="Address"><input value={customer.address || ''} onChange={e => setCustomer(p => ({ ...p, address: e.target.value }))} style={inputStyle} placeholder="Street, City, State, Zip" /></Field>
                     <Field label="GSTIN"><input value={customer.gstin || ''} onChange={e => setCustomer(p => ({ ...p, gstin: e.target.value.toUpperCase() }))} style={inputStyle} placeholder="33AAAAA1234A1Z1" maxLength="15" /></Field>
+                    {(invCfg?.wholesaleLayout || printLayout === 'wholesale' || customer.drugLicenceNo) && (
+                        <>
+                            <Field label="Drug Licence No"><input value={customer.drugLicenceNo || ''} onChange={e => setCustomer(p => ({ ...p, drugLicenceNo: e.target.value.toUpperCase() }))} style={inputStyle} placeholder="20B / 21B numbers" /></Field>
+                            <Field label="Registration No"><input value={customer.registrationNo || ''} onChange={e => setCustomer(p => ({ ...p, registrationNo: e.target.value }))} style={inputStyle} placeholder="Doctor's council no, if any" /></Field>
+                        </>
+                    )}
                 </div>
 
                 <h4 style={sectionHeadingStyle}>Shipping Address / Ship To</h4>
                 <div style={{ marginBottom: '12px' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: '#4b5563', cursor: 'pointer' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: 'var(--text-muted)', cursor: 'pointer' }}>
                         <input type="checkbox" checked={shippingAddress.sameAsBilling} onChange={e => setShippingAddress(p => ({ ...p, sameAsBilling: e.target.checked }))} />
                         Same as Billing Address
                     </label>
                 </div>
                 {!shippingAddress.sameAsBilling && (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', background: '#f8fafc', padding: '16px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '16px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', background: 'var(--surface-sunken)', padding: '16px', borderRadius: '8px', border: '1px solid var(--border)', marginBottom: '16px' }}>
                         <Field label="Ship To Name"><input value={shippingAddress.name || ''} onChange={e => setShippingAddress(p => ({ ...p, name: e.target.value }))} style={inputStyle} placeholder="Shipping Contact/Company" /></Field>
                         <Field label="Ship To Address"><input value={shippingAddress.address || ''} onChange={e => setShippingAddress(p => ({ ...p, address: e.target.value }))} style={inputStyle} placeholder="Shipping Address" /></Field>
                         <Field label="Ship To GSTIN"><input value={shippingAddress.gstin || ''} onChange={e => setShippingAddress(p => ({ ...p, gstin: e.target.value.toUpperCase() }))} style={inputStyle} placeholder="Shipping GSTIN" maxLength="15" /></Field>
@@ -645,79 +751,154 @@ export default function CloudDocFormV2() {
                 )}
 
                 {/* Custom Customer Fields */}
-                <div style={{ marginTop: '16px', borderTop: '1px solid #f1f5f9', paddingTop: '16px' }}>
+                <div style={{ marginTop: '16px', borderTop: '1px solid var(--border)', paddingTop: '16px' }}>
                     <h4 style={{ fontSize: '12px', fontWeight: 700, color: 'var(--secondary-color)', marginBottom: '10px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Custom Customer Tags</h4>
                     {customerCustomFields.map((field, idx) => (
                         <div key={idx} style={{ display: 'flex', gap: '10px', marginBottom: '8px', alignItems: 'center' }}>
                             <input style={{ ...inputStyle, width: '180px' }} placeholder="Tag Name (e.g. DL No)" value={field.label} onChange={e => updateListItem(setCustomerCustomFields, idx, 'label', e.target.value)} />
                             <input style={inputStyle} placeholder="Value" value={field.value} onChange={e => updateListItem(setCustomerCustomFields, idx, 'value', e.target.value)} />
-                            <button type="button" onClick={() => removeFromList(setCustomerCustomFields, idx)} style={{ color: '#ef4444', border: 'none', background: 'none', cursor: 'pointer', fontSize: '15px' }}>✕</button>
+                            <button type="button" onClick={() => removeFromList(setCustomerCustomFields, idx)} style={{ color: 'var(--status-danger-fg)', border: 'none', background: 'none', cursor: 'pointer', fontSize: '15px' }}>✕</button>
                         </div>
                     ))}
-                    <button type="button" onClick={() => addToList(setCustomerCustomFields, { label: '', value: '' })} style={{ background: 'var(--bg-light)', color: 'var(--primary-color)', border: '1px solid #cbd5e1', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 600 }}>+ Add Customer Tag</button>
+                    <button type="button" onClick={() => addToList(setCustomerCustomFields, { label: '', value: '' })} style={{ background: 'var(--bg-light)', color: 'var(--primary-color)', border: '1px solid var(--border)', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 600 }}>+ Add Customer Tag</button>
                 </div>
             </Card>
 
             {/* Line Items Card */}
             <Card title="Line Items">
+                {docType === 'Invoice' && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'flex-end', marginBottom: '14px' }}>
+                        {stockLinked && (
+                            <div style={{ minWidth: 220 }}>
+                                <label style={labelStyle}>Issue stock from</label>
+                                <select value={warehouseId} onChange={e => setWarehouseId(e.target.value)} style={inputStyle}>
+                                    {warehouses.length === 0 && <option value="">No warehouse set up</option>}
+                                    {warehouses.map(w => <option key={w._id} value={w._id}>{w.name}{w.isDefault ? ' (default)' : ''}</option>)}
+                                </select>
+                            </div>
+                        )}
+                        <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', fontSize: '13px', fontWeight: 600, color: 'var(--text-main)' }}>
+                            <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Columns:</span>
+                            {[['mrp', 'MRP'], ['freeQty', 'Free qty'], ['lineDiscount', 'Disc %']].map(([k, label]) => (
+                                <label key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                                    <input type="checkbox" checked={!!columns[k]} onChange={e => setColumns(c => ({ ...c, [k]: e.target.checked }))} />
+                                    {label}
+                                </label>
+                            ))}
+                        </div>
+                    </div>
+                )}
                 <div className="cdf-line-items-wrap" style={{ overflowX: 'auto' }}>
-                    <table className="responsive-table" style={{ width: '100%', borderCollapse: 'collapse', minWidth: '850px' }}>
+                    <table className="responsive-table" style={{ width: '100%', borderCollapse: 'collapse', minWidth: showBatchCols ? '1040px' : '900px' }}>
                         <thead>
                             <tr style={{ background: 'var(--secondary-color)', color: 'white' }}>
                                 {[
-                                    { label: 'S.No', w: '44px', align: 'center' },
-                                    { label: 'Product Description', w: 'auto' },
-                                    { label: 'HSN Code', w: '100px', align: 'center' },
-                                    { label: 'Qty', w: '70px', align: 'center' },
-                                    { label: 'Unit', w: '80px' },
-                                    { label: 'Unit Price', w: '110px', align: 'right' },
-                                    { label: 'Tax %', w: '80px', align: 'center' },
-                                    { label: 'Total', w: '110px', align: 'right' },
-                                    { label: '', w: '36px' },
-                                ].map(h => (
-                                    <th key={h.label} style={{ padding: '10px 8px', fontSize: '11.5px', fontWeight: 600, textAlign: h.align || 'left', width: h.w, whiteSpace: 'nowrap' }}>
+                                    { label: 'S.No', w: '34px', align: 'center' },
+                                    { label: 'Product Description', w: 'auto', min: '170px' },
+                                    { label: 'HSN', w: '82px', align: 'center' },
+                                    ...(showBatchCols ? [{ label: 'Batch', w: '150px' }, { label: 'Exp', w: '64px', align: 'center' }] : []),
+                                    ...(columns.mrp && docType === 'Invoice' ? [{ label: 'MRP', w: '70px', align: 'right' }] : []),
+                                    { label: 'Qty', w: '62px', align: 'center' },
+                                    ...(columns.freeQty && docType === 'Invoice' ? [{ label: 'Free', w: '52px', align: 'center' }] : []),
+                                    { label: 'Unit', w: '70px' },
+                                    { label: 'Rate', w: '78px', align: 'right' },
+                                    ...(columns.lineDiscount ? [{ label: 'Disc %', w: '56px', align: 'center' }] : []),
+                                    { label: 'GST %', w: '54px', align: 'center' },
+                                    { label: 'Amount', w: '100px', align: 'right' },
+                                    { label: '', w: '32px' },
+                                ].map((h, hi) => (
+                                    <th key={`${h.label}-${hi}`} style={{ padding: '10px 6px', fontSize: '11.5px', fontWeight: 600, textAlign: h.align || 'left', width: h.w, minWidth: h.min || h.w, whiteSpace: 'nowrap' }}>
                                         {h.label}
                                     </th>
                                 ))}
                             </tr>
                         </thead>
                         <tbody>
-                            {lineItems.map((item, idx) => (
-                                <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#fff' : '#fafafa' }}>
-                                    <td data-label="S.No" style={{ padding: '6px 4px', textAlign: 'center', color: '#94a3b8', fontSize: '12px' }}>{idx + 1}</td>
+                            {lineItems.map((item, idx) => {
+                                const lots = batchPicker ? batchesFor(item.itemId) : [];
+                                const lot = lots.find(b => b.batchNo === item.batchNo);
+                                const need = (parseFloat(item.qty) || 0) + (parseFloat(item.freeQty) || 0);
+                                const shortHere = batchPicker && item.itemId && item.batchNo && lot && lot.qty < need;
+                                return (
+                                <tr key={idx} style={{ borderBottom: '1px solid var(--border)', background: idx % 2 === 0 ? 'var(--surface)' : 'var(--surface-sunken)' }}>
+                                    <td data-label="S.No" style={{ padding: '6px 4px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '12px' }}>{idx + 1}</td>
                                     <td data-label="Product" className="cd-stack-cell" style={{ padding: '6px 4px', minWidth: '200px' }}>
                                         <input list={`product-list-${idx}`} value={item.product} onChange={e => updateLineItem(idx, 'product', e.target.value)} style={{ ...inputStyle, fontSize: '12.5px', marginBottom: '4px' }} placeholder="Type or select product..." />
-                                        <input value={item.description} onChange={e => updateLineItem(idx, 'description', e.target.value)} style={{ ...inputStyle, fontSize: '11.5px', background: 'transparent', border: 'none', borderBottom: '1px dashed #cbd5e1' }} placeholder="+ Extra description" />
+                                        <input value={item.description} onChange={e => updateLineItem(idx, 'description', e.target.value)} style={{ ...inputStyle, fontSize: '11.5px', background: 'transparent', border: 'none', borderBottom: '1px dashed var(--border)' }} placeholder="+ Extra description" />
+                                        {(item.manufacturer || item.pack) && (
+                                            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+                                                {[item.manufacturer && `Mfr ${item.manufacturer}`, item.pack && `Pack ${item.pack}`].filter(Boolean).join(' · ')}
+                                            </div>
+                                        )}
                                         <datalist id={`product-list-${idx}`}>
                                             {items.map(it => <option key={it._id} value={it.name}>{it.name}</option>)}
                                         </datalist>
                                     </td>
-                                    <td data-label="HSN Code" style={{ padding: '6px 4px' }}><input value={item.hsnCode} onChange={e => updateLineItem(idx, 'hsnCode', e.target.value)} style={{ ...inputStyle, fontSize: '12px', textAlign: 'center' }} placeholder="HSN" /></td>
+                                    <td data-label="HSN" style={{ padding: '6px 4px' }}><input value={item.hsnCode} onChange={e => updateLineItem(idx, 'hsnCode', e.target.value)} style={{ ...inputStyle, fontSize: '12px', textAlign: 'center', padding: '8px 3px' }} placeholder="HSN" /></td>
+                                    {showBatchCols && (
+                                        <td data-label="Batch" style={{ padding: '6px 4px' }}>
+                                            {batchPicker && item.itemId ? (
+                                                <select value={item.batchNo || ''} onChange={e => updateLineItem(idx, 'batchNo', e.target.value)} style={{ ...inputStyle, fontSize: '12px', padding: '8px 6px' }} aria-label={`Batch for ${item.product || 'line ' + (idx + 1)}`}>
+                                                    <option value="">Earliest expiry first</option>
+                                                    {lots.map(b => (
+                                                        <option key={b.batchNo} value={b.batchNo} disabled={b.status === 'expired' && stockCfg.blockExpiredIssue}>
+                                                            {b.batchNo} · {b.qty} left{b.expiryDate ? ` · exp ${formatExpiry(b.expiryDate)}` : ''}{b.status === 'expired' ? ' (expired)' : ''}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            ) : (
+                                                <input value={item.batchNo || ''} onChange={e => updateLineItem(idx, 'batchNo', e.target.value.toUpperCase())} style={{ ...inputStyle, fontSize: '12px' }} placeholder={batchPicker ? 'Pick a product' : 'Batch'} disabled={batchPicker} />
+                                            )}
+                                            {shortHere && <div style={{ fontSize: '11px', color: 'var(--status-danger-fg)', marginTop: 3 }}>Only {lot.qty} in this batch</div>}
+                                        </td>
+                                    )}
+                                    {showBatchCols && (
+                                        <td data-label="Exp" style={{ padding: '6px 4px', textAlign: 'center', fontSize: '12.5px', color: 'var(--text-main)' }}>
+                                            {batchPicker ? (formatExpiry(item.expiryDate) || (item.itemId && !item.batchNo ? 'auto' : '-')) : (
+                                                <input type="month" value={item.expiryDate ? String(item.expiryDate).slice(0, 7) : ''} onChange={e => updateLineItem(idx, 'expiryDate', e.target.value)} style={{ ...inputStyle, fontSize: '12px', padding: '8px 4px' }} aria-label="Expiry month" />
+                                            )}
+                                        </td>
+                                    )}
+                                    {columns.mrp && docType === 'Invoice' && (
+                                        <td data-label="MRP" style={{ padding: '6px 4px' }}><input type="number" onFocus={(e) => e.target.select()} min="0" step="0.01" value={item.mrp || ''} onChange={e => updateLineItem(idx, 'mrp', e.target.value)} style={{ ...inputStyle, fontSize: '12.5px', textAlign: 'right' }} placeholder="0.00" /></td>
+                                    )}
                                     <td data-label="Qty" style={{ padding: '6px 4px' }}><input type="number" onFocus={(e) => e.target.select()} min="0" value={item.qty} onChange={e => updateLineItem(idx, 'qty', e.target.value)} style={{ ...inputStyle, fontSize: '12.5px', textAlign: 'center' }} /></td>
+                                    {columns.freeQty && docType === 'Invoice' && (
+                                        <td data-label="Free" style={{ padding: '6px 4px' }}><input type="number" onFocus={(e) => e.target.select()} min="0" value={item.freeQty || 0} onChange={e => updateLineItem(idx, 'freeQty', e.target.value)} style={{ ...inputStyle, fontSize: '12.5px', textAlign: 'center' }} /></td>
+                                    )}
                                     <td data-label="Unit" style={{ padding: '6px 4px' }}>
                                         <select value={item.unit} onChange={e => updateLineItem(idx, 'unit', e.target.value)} style={{ ...inputStyle, fontSize: '12px' }}>
-                                            {UNITS.map(u => <option key={u}>{u}</option>)}
+                                            {[...new Set([...UNITS, item.unit].filter(Boolean))].map(u => <option key={u}>{u}</option>)}
                                         </select>
                                     </td>
-                                    <td data-label="Unit Price" style={{ padding: '6px 4px' }}><input type="number" onFocus={(e) => e.target.select()} min="0" step="0.01" value={item.unitPrice} onChange={e => updateLineItem(idx, 'unitPrice', e.target.value)} style={{ ...inputStyle, fontSize: '12.5px', textAlign: 'right' }} /></td>
-                                    <td data-label="Tax %" style={{ padding: '6px 4px' }}><input type="number" onFocus={(e) => e.target.select()} min="0" step="0.5" value={item.taxRate} onChange={e => updateLineItem(idx, 'taxRate', e.target.value)} style={{ ...inputStyle, fontSize: '12.5px', textAlign: 'center' }} /></td>
-                                    <td data-label="Total" style={{ padding: '6px 4px', textAlign: 'right', fontWeight: 700, fontSize: '13px', color: 'var(--primary-color)', whiteSpace: 'nowrap' }}>
-                                        {currency} {(item.totalPrice || 0).toFixed(2)}
+                                    <td data-label="Rate" style={{ padding: '6px 4px' }}><input type="number" onFocus={(e) => e.target.select()} min="0" step="0.01" value={item.unitPrice} onChange={e => updateLineItem(idx, 'unitPrice', e.target.value)} style={{ ...inputStyle, fontSize: '12.5px', textAlign: 'right' }} /></td>
+                                    {columns.lineDiscount && (
+                                        <td data-label="Disc %" style={{ padding: '6px 4px' }}><input type="number" onFocus={(e) => e.target.select()} min="0" max="100" step="0.01" value={item.discountPct || 0} onChange={e => updateLineItem(idx, 'discountPct', e.target.value)} style={{ ...inputStyle, fontSize: '12.5px', textAlign: 'center' }} /></td>
+                                    )}
+                                    <td data-label="GST %" style={{ padding: '6px 4px' }}><input type="number" onFocus={(e) => e.target.select()} min="0" step="0.5" value={item.taxRate} onChange={e => updateLineItem(idx, 'taxRate', e.target.value)} style={{ ...inputStyle, fontSize: '12.5px', textAlign: 'center' }} /></td>
+                                    <td data-label="Amount" style={{ padding: '6px 4px', textAlign: 'right', fontWeight: 700, fontSize: '13px', color: 'var(--primary-color)', whiteSpace: 'nowrap' }}>
+                                        {currency} {(priced.lines[idx]?.totalPrice || 0).toFixed(2)}
                                     </td>
                                     <td data-label="" style={{ padding: '4px', textAlign: 'center' }}>
                                         {lineItems.length > 1 && (
-                                            <button onClick={() => removeRow(idx)} style={{ background: '#fee2e2', border: 'none', cursor: 'pointer', color: '#ef4444', fontSize: '15px', padding: '6px 14px', borderRadius: '6px', fontWeight: 700 }}>✕ Remove Item</button>
+                                            <button onClick={() => removeRow(idx)} aria-label={`Remove line ${idx + 1}`} style={{ background: 'var(--status-danger-bg)', border: 'none', cursor: 'pointer', color: 'var(--status-danger-fg)', fontSize: '14px', padding: '6px 10px', borderRadius: '6px', fontWeight: 700 }}>✕</button>
                                         )}
                                     </td>
                                 </tr>
-                            ))}
+                                );
+                            })}
                         </tbody>
                     </table>
                 </div>
-                <div style={{ marginTop: '14px' }}>
-                    <button onClick={addRow} style={{ background: '#f0fdf4', border: '1.5px dashed #16a34a', color: '#16a34a', padding: '8px 18px', borderRadius: '7px', cursor: 'pointer', fontWeight: 600, fontSize: '13px', fontFamily: 'inherit' }}>
+                <div style={{ marginTop: '14px', display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+                    <button onClick={addRow} style={{ background: 'var(--status-success-bg)', border: '1.5px dashed var(--status-success-fg)', color: 'var(--status-success-fg)', padding: '8px 18px', borderRadius: '7px', cursor: 'pointer', fontWeight: 600, fontSize: '13px', fontFamily: 'inherit' }}>
                         + Add Line Item
                     </button>
+                    {batchPicker && (
+                        <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                            Issuing takes paid and free quantity out of the batch shown. With no batch chosen, stock is taken earliest expiry first and the line is split per batch.
+                        </span>
+                    )}
                 </div>
             </Card>
 
@@ -725,11 +906,22 @@ export default function CloudDocFormV2() {
             <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap', alignItems: 'flex-start' }}>
                 <div style={{ flex: '1 1 500px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
                     <Card title="Customizations">
-                        <div style={{ marginBottom: '16px' }}>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, color: 'var(--text-main)', cursor: 'pointer' }}>
-                                <input type="checkbox" checked={isInterState} onChange={e => setIsInterState(e.target.checked)} />
-                                Apply IGST (Inter-state billing) instead of CGST/SGST
-                            </label>
+                        <div style={{ marginBottom: '16px', fontSize: '13px', color: 'var(--text-main)', lineHeight: 1.6 }}>
+                            <div>
+                                <strong>Place of supply:</strong> {placeOfSupplyLabel(supply.placeOfSupply) || 'not known'}{' '}
+                                <span style={{ color: 'var(--text-muted)' }}>({supply.interState ? 'IGST, inter-state' : 'CGST + SGST, within the state'})</span>
+                            </div>
+                            {buyerHasGstin ? (
+                                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Decided by the customer&apos;s GSTIN.</div>
+                            ) : (
+                                <div style={{ marginTop: '6px' }}>
+                                    <label style={labelStyle}>Customer has no GSTIN. Goods are delivered to:</label>
+                                    <select value={placeOfSupply} onChange={e => setPlaceOfSupply(e.target.value)} style={{ ...inputStyle, maxWidth: 320 }}>
+                                        <option value="">Our own state</option>
+                                        {Object.entries(GST_STATES).map(([code, name]) => <option key={code} value={code}>{code} - {name}</option>)}
+                                    </select>
+                                </div>
+                            )}
                         </div>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '14px', marginBottom: '16px' }}>
                             <Field label="Discount">
@@ -747,7 +939,34 @@ export default function CloudDocFormV2() {
                                         <option value="flat">{currency}</option>
                                     </select>
                                 </div>
+                                <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: '4px 0 0' }}>On the whole bill, after any line discounts.</p>
                             </Field>
+                            {docType === 'Invoice' && (
+                                <>
+                                    <Field label="Freight charges">
+                                        <input type="number" onFocus={(e) => e.target.select()} min="0" step="0.01" value={freightAmount} onChange={e => setFreightAmount(parseFloat(e.target.value) || 0)} style={inputStyle} />
+                                        <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: '4px 0 0' }}>Taxed at the highest GST rate on the bill.</p>
+                                    </Field>
+                                    <Field label="Bill type">
+                                        <select value={billType} onChange={e => setBillType(e.target.value)} style={inputStyle}>
+                                            {BILL_TYPES.map(b => <option key={b} value={b}>{b} bill</option>)}
+                                        </select>
+                                    </Field>
+                                    <Field label="Paper">
+                                        <select value={paperSize} onChange={e => { setPaperSize(e.target.value); if (e.target.value === 'A5L') setPrintLayout('wholesale'); }} style={inputStyle}>
+                                            {Object.entries(PAPER_SIZES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                                        </select>
+                                    </Field>
+                                    {paperSize === 'A4' && (
+                                        <Field label="Layout">
+                                            <select value={printLayout} onChange={e => setPrintLayout(e.target.value)} style={inputStyle}>
+                                                <option value="wholesale">Wholesale (batch, expiry, MRP)</option>
+                                                <option value="standard">Standard</option>
+                                            </select>
+                                        </Field>
+                                    )}
+                                </>
+                            )}
                         </div>
                         <div>
                             <label style={labelStyle}>Notes / Description (Optional)</label>
@@ -765,16 +984,16 @@ export default function CloudDocFormV2() {
                         if/when there's an actual need for per-document brand overrides. */}
 
                     {/* Collapsible Terms & Conditions Section */}
-                    <div style={{ border: '1px solid #d1d5db', borderRadius: '8px', overflow: 'hidden', background: 'var(--bg-white)' }}>
+                    <div style={{ border: '1px solid var(--border)', borderRadius: '8px', overflow: 'hidden', background: 'var(--bg-white)' }}>
                         <div 
-                            style={{ background: '#f8fafc', padding: '12px 16px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                            style={{ background: 'var(--surface-sunken)', padding: '12px 16px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
                             onClick={() => setTcOpen(!tcOpen)}
                         >
                             <div style={{ fontWeight: '600', color: 'var(--text-main)', fontSize: '13px' }}>📜 Edit Structured Terms & Conditions</div>
                             <div style={{ color: 'var(--text-muted)' }}>{tcOpen ? '▲' : '▼'}</div>
                         </div>
                         {tcOpen && (
-                            <div style={{ padding: '16px', borderTop: '1px solid #d1d5db' }}>
+                            <div style={{ padding: '16px', borderTop: '1px solid var(--border)' }}>
                                 <div style={{ marginBottom: '14px' }}>
                                     <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, color: 'var(--text-main)', cursor: 'pointer' }}>
                                         <input type="checkbox" checked={includeTerms} onChange={e => setIncludeTerms(e.target.checked)} />
@@ -788,7 +1007,7 @@ export default function CloudDocFormV2() {
                                             <div key={i} style={{ display: 'flex', gap: '8px', marginBottom: '8px', alignItems: 'center' }}>
                                                 <input style={{...inputStyle, flex: 1}} placeholder="Term Name (e.g. Validity)" value={t.key} onChange={e => updateListItem(setTermsList, i, 'key', e.target.value)} />
                                                 <input style={{...inputStyle, flex: 2}} placeholder="Condition (e.g. 15 days)" value={t.value} onChange={e => updateListItem(setTermsList, i, 'value', e.target.value)} />
-                                                <button onClick={() => removeFromList(setTermsList, i)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '15px' }}>✕</button>
+                                                <button onClick={() => removeFromList(setTermsList, i)} style={{ background: 'none', border: 'none', color: 'var(--status-danger-fg)', cursor: 'pointer', fontSize: '15px' }}>✕</button>
                                             </div>
                                         ))}
                                         <button onClick={() => addToList(setTermsList, {key:'', value:''})} style={btnSmall}>+ Add Term</button>
@@ -802,37 +1021,39 @@ export default function CloudDocFormV2() {
                 {/* Pricing Summary */}
                 <div style={{ flex: '1 1 300px' }}>
                     <Card title="Pricing Summary">
-                        <div style={{ background: '#f8fafc', border: '1px solid #e5e7eb', borderRadius: '8px', overflow: 'hidden' }}>
-                            <TotalRow label="Subtotal" value={`${currency} ${subtotal.toFixed(2)}`} />
-                            {discountRate > 0 && (
+                        <div style={{ background: 'var(--surface-sunken)', border: '1px solid var(--border)', borderRadius: '8px', overflow: 'hidden' }}>
+                            <TotalRow label="Gross" value={`${currency} ${t.grossTotal.toFixed(2)}`} />
+                            {t.lineDiscountTotal > 0 && <TotalRow label="Line discounts" value={`- ${currency} ${t.lineDiscountTotal.toFixed(2)}`} color="var(--status-danger-fg)" />}
+                            {discountAmount > 0 && (
                                 <TotalRow
-                                    label={`Discount (${discountType === 'percent' ? `${discountRate}%` : `${currency} ${discountRate}`})`}
-                                    value={`– ${currency} ${discountAmount.toFixed(2)}`}
-                                    color="#ef4444"
+                                    label={`Bill discount (${discountType === 'percent' ? `${discountRate}%` : `${currency} ${discountRate}`})`}
+                                    value={`- ${currency} ${discountAmount.toFixed(2)}`}
+                                    color="var(--status-danger-fg)"
                                 />
                             )}
-                            
-                            {Object.keys(taxBreakdown).length > 0 && (
-                                <div style={{ padding: '8px 14px', background: '#f1f5f9', borderBottom: '1px solid #e2e8f0', fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>
-                                    TAX BREAKDOWN
+                            {t.freightAmount > 0 && <TotalRow label="Freight" value={`${currency} ${t.freightAmount.toFixed(2)}`} />}
+                            <TotalRow label="Taxable value" value={`${currency} ${t.taxableTotal.toFixed(2)}`} bold />
+
+                            {priced.slabs.some(sl => sl.tax > 0) && (
+                                <div style={{ padding: '8px 14px', background: 'var(--surface-raised)', borderBottom: '1px solid var(--border)', fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>
+                                    GST BY RATE
                                 </div>
                             )}
-                            
-                            {Object.entries(taxBreakdown).map(([rate, breakdown]) => (
-                                <div key={rate} style={{ padding: '8px 14px', borderBottom: '1px dashed #e2e8f0', fontSize: '12px', color: 'var(--text-main)' }}>
-                                    <div style={{ marginBottom: '2px', fontWeight: 600, color: '#333' }}>GST @ {rate}% (Taxable: {currency} {breakdown.taxable.toFixed(2)})</div>
-                                    {isInterState ? (
-                                        <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>IGST:</span> <span>{currency} {breakdown.igst.toFixed(2)}</span></div>
+                            {priced.slabs.filter(sl => sl.tax > 0).map(sl => (
+                                <div key={sl.rate} style={{ padding: '8px 14px', borderBottom: '1px dashed var(--border)', fontSize: '12px', color: 'var(--text-main)' }}>
+                                    <div style={{ marginBottom: '2px', fontWeight: 600, color: 'var(--text-main)' }}>GST @ {sl.rate}% on {currency} {sl.taxable.toFixed(2)}</div>
+                                    {supply.interState ? (
+                                        <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>IGST</span> <span>{currency} {sl.igst.toFixed(2)}</span></div>
                                     ) : (
                                         <>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>CGST:</span> <span>{currency} {breakdown.cgst.toFixed(2)}</span></div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>SGST:</span> <span>{currency} {breakdown.sgst.toFixed(2)}</span></div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>CGST @ {sl.rate / 2}%</span> <span>{currency} {sl.cgst.toFixed(2)}</span></div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>SGST @ {sl.rate / 2}%</span> <span>{currency} {sl.sgst.toFixed(2)}</span></div>
                                         </>
                                     )}
                                 </div>
                             ))}
-                            {roundOff !== 0 && <TotalRow label="Round off" value={`${currency} ${roundOff.toFixed(2)}`} />}
-                            <TotalRow label={`Grand Total`} value={`${currency} ${grandTotal.toFixed(2)}`} bold accent />
+                            {roundOff !== 0 && <TotalRow label="Round off" value={`${roundOff > 0 ? '+' : '-'} ${currency} ${Math.abs(roundOff).toFixed(2)}`} />}
+                            <TotalRow label={`Net Amount`} value={`${currency} ${grandTotal.toFixed(2)}`} bold accent />
                         </div>
                     </Card>
                 </div>
@@ -848,16 +1069,16 @@ export default function CloudDocFormV2() {
             {previewOpen && (
                  <CloudDocPDFPreview document={buildPayload()} onClose={() => setPreviewOpen(false)} />
             )}
-            <style>{`@keyframes cdf-spin { to { transform: rotate(360deg); } }`}</style>
+            <style>{`@keyframes cdf-spin { to { transform: rotate(360deg); } } .cdf-line-items-wrap input[type=number] { -moz-appearance: textfield; appearance: textfield; padding-left: 6px; padding-right: 6px; } .cdf-line-items-wrap input[type=number]::-webkit-inner-spin-button, .cdf-line-items-wrap input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; } .cdf-line-items-wrap select { padding-left: 6px; padding-right: 4px; }`}</style>
         </div>
     );
 }
 
 const labelStyle = { fontSize: '12px', fontWeight: '600', color: 'var(--text-main)', marginBottom: '4px', display: 'block' };
 const inputStyle = {
-    padding: '9px 12px', border: '1px solid #cbd5e1', borderRadius: '6px',
+    padding: '9px 12px', border: '1px solid var(--border-strong)', borderRadius: '6px',
     fontSize: '13px', width: '100%', boxSizing: 'border-box',
-    background: 'white', color: 'var(--text-main)', outline: 'none',
+    background: 'var(--surface-sunken)', color: 'var(--text-main)', outline: 'none',
 };
-const sectionHeadingStyle = { fontSize: '14px', fontWeight: 700, color: 'var(--secondary-color)', marginTop: '24px', marginBottom: '12px', borderBottom: '1px solid #f1f5f9', paddingBottom: '6px' };
-const btnSmall = { background: 'var(--bg-light)', color: 'var(--primary-color)', border: '1px solid #cbd5e1', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 600, marginTop: '8px' };
+const sectionHeadingStyle = { fontSize: '14px', fontWeight: 700, color: 'var(--text-main)', marginTop: '24px', marginBottom: '12px', borderBottom: '1px solid var(--border)', paddingBottom: '6px' };
+const btnSmall = { background: 'var(--bg-light)', color: 'var(--primary-color)', border: '1px solid var(--border)', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 600, marginTop: '8px' };

@@ -54,8 +54,9 @@ Indexes: `node --env-file=.env.local scripts/setup-indexes.cjs` (idempotent).
 
 `npm run verify` includes `check:accounting` (the general-ledger guards) and
 `check:entitlements` (plan ceiling enforced before the owner bypass, and the
-module lists in step) and `check:batches` (the batch and expiry rules, and that
-every stock writer applies them). Lint turns off `react-hooks/set-state-in-effect` for the
+module lists in step), `check:batches` (the batch and expiry rules, and that
+every stock writer applies them) and `check:invoice` (invoice arithmetic, see
+Invoicing below). Lint turns off `react-hooks/set-state-in-effect` for the
 ERP folders only; see `eslint.config.mjs` for why.
 
 The other scripts are for development data and diagnosis and default to
@@ -106,6 +107,50 @@ Every writer to `erp_stock_moves` goes through the second, and
 - Expired stock is never issued while `blockExpiredIssue` is on, but it can
   always be written off with a negative adjustment on that batch.
 - Index: `erp_stock_moves_item_batch` in `scripts/setup-indexes.cjs`.
+
+## Invoicing
+
+Settings, Invoicing, stored as `tenants.invoiceSettings`
+(`lib/cloud/invoice/settings.js`). **Absent means the old behaviour**: A4,
+calendar-year numbers, no stock issued by the invoice. New signups get
+financial-year numbering only.
+
+| Setting | What it does |
+|---|---|
+| Wholesale layout, paper size | `A5L` prints A5 landscape with the wholesale layout (`lib/templateEngine/wholesale.js`): batch, expiry, MRP, manufacturer, pack, free quantity, discount, GST by line and by rate, the buyer's drug licence, bank details. Each invoice can pick its own paper. |
+| Columns | MRP, free quantity and line discount are defaults for a new invoice; each invoice turns them on or off, and an empty column is never printed. |
+| Numbering | `fy` gives `VCN-INV-26-27-0001` from an atomic counter in `erp_counters`, taken only when the invoice is issued, so drafts leave no gaps. The prefix is `branding.docPrefix`. No slashes, because the number is a URL path segment. |
+| Round off | The net amount is rounded to the rupee; the round off is stored, printed and posted to the Round Off ledger. |
+| Issue stock on invoice | Issuing takes paid and free quantity out of the chosen batch, or earliest expiry first, one printed line per batch. An invoice whose stock cannot be covered is not issued and takes no number. |
+
+**The money is computed on the server**, in `lib/cloud/invoice/calc.js` (pure),
+whatever the browser sends:
+
+- Tax is worked out per rate slab on the taxable value, CGST and SGST each
+  rounded once (as GSTR-1 reports it), then given back to lines starting from
+  each line's own rounded tax, so a line prints exactly what a calculator gives.
+- A bill discount is spread over the lines before tax. Freight is taxed at the
+  highest rate on the bill.
+- IGST or CGST and SGST is decided from the buyer's GSTIN state code, then the
+  chosen place of supply, then the seller's state. There is no IGST checkbox.
+- `taxable + tax + roundOff = grandTotal` to the paisa, for every invoice.
+  `check:invoice` reproduces a real supplier bill and 3000 random invoices.
+
+**Every invoice writer goes through `lib/cloud/invoice/issue.js`**: New
+Invoice, Sales Orders' Invoice, and the recurring-invoice cron. `check:invoice`
+fails the build if a route inserts into `tenant_documents` without it.
+
+**An issued invoice is locked.** Lines, customer, discounts, freight, tax and
+number cannot change (409); due date, notes, transport references and print
+options can. To undo one, Cancel it on the Documents page: stock is returned
+(`invoice_cancel` moves), the voucher is reversed, and the number stays in the
+series marked cancelled. An invoice with a payment or a note against it cannot
+be cancelled; issue a credit note instead. A cancelled invoice is left out of
+every report, and `check:invoice` refuses an invoice query that filters
+`status: { $ne: 'draft' }`, because that would count it.
+
+Invoices saved before this (`calcVersion` absent) keep their stored totals;
+they are re-priced for display only.
 
 ## Velcaryn Connect posts its books here
 

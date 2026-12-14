@@ -6,6 +6,8 @@ import { sanitizeStr, sanitizeNum, validateStatusTransition, generateErpNumber }
 import { permissionDenied } from '@/lib/permissions';
 import { formatExpiry } from '@/lib/cloud/inventory/batches';
 import { loadInventorySettings, planFulfilment } from '@/lib/cloud/inventory/stockServer';
+import { resolveInvoiceSettings } from '@/lib/cloud/invoice/settings';
+import { composeFields, prepareMoney, completeIssue, numberFor, sellerInfoOf, sellerSnapshot } from '@/lib/cloud/invoice/issue';
 
 export const dynamic = 'force-dynamic';
 
@@ -160,20 +162,39 @@ export async function PUT(req, context) {
             }
 
             if (body.status === 'invoiced') {
+                /*
+                 * The invoice for a fulfilled order is priced, numbered and posted
+                 * exactly like one raised from the invoice screen (lib/cloud/
+                 * invoice). Its goods already left stock at fulfilment, with the
+                 * batches written onto the order lines, so it does not issue
+                 * stock again (skipStock) - it carries those batches instead.
+                 */
                 const tenant = await db.collection('tenants').findOne({ tenantId: user.tenantId });
-                const prefix = tenant?.branding?.docPrefix || user.tenantId.split('-')[1] || 'DOC';
-                const year = new Date().getFullYear();
-
-                const lastDoc = await db.collection('tenant_documents')
-                    .find({ tenantId: user.tenantId, docNumber: { $regex: `^${prefix}-${year}-INV-` } })
-                    .sort({ docNumber: -1 }).limit(1).toArray();
-                let seq = 1;
-                if (lastDoc.length > 0) {
-                    const lastSeq = parseInt(lastDoc[0].docNumber.split('-').pop(), 10);
-                    if (!isNaN(lastSeq)) seq = lastSeq + 1;
-                }
-                const docNumber = `${prefix}-${year}-INV-${String(seq).padStart(4, '0')}`;
-                const secretKey = crypto.randomBytes(10).toString('hex');
+                const settings = resolveInvoiceSettings(tenant);
+                const lines = (existing.lineItems || []).flatMap(line => {
+                    const batches = Array.isArray(line.batches) ? line.batches.filter(bt => bt.qty > 0) : [];
+                    if (batches.length <= 1) {
+                        const only = batches[0];
+                        return [{ ...line, batches: undefined, batchNo: only?.batchNo || null, expiryDate: only?.expiryDate || null }];
+                    }
+                    // One invoice line per batch, the same shape as a direct invoice.
+                    return batches.map(bt => ({ ...line, batches: undefined, qty: bt.qty, batchNo: bt.batchNo || null, expiryDate: bt.expiryDate || null }));
+                });
+                const source = {
+                    docType: 'Invoice',
+                    customer: existing.customer,
+                    lineItems: lines,
+                    currency: existing.currency,
+                    notes: existing.notes,
+                    orderReferences: { buyersOrderNo: existing.soNumber },
+                    discountType: 'percent',
+                    discountRate: 0,
+                    skipStock: true,
+                };
+                const prepared = await prepareMoney(db, { tenant, settings, body: source, rawLines: lines, issuing: true, docType: 'Invoice' });
+                if (prepared.error) return NextResponse.json({ error: prepared.error }, { status: prepared.status || 400 });
+                const docNumber = await numberFor(db, { tenant, settings, docType: 'Invoice' });
+                const { placeOfSupplyInput, ...fields } = composeFields(source, settings);
 
                 const invoiceDoc = {
                     tenantId: user.tenantId,
@@ -181,32 +202,18 @@ export async function PUT(req, context) {
                     brandColor: tenant?.branding?.customHexColor || '#4A1088',
                     docType: 'Invoice',
                     docNumber,
-                    secretKey,
+                    secretKey: crypto.randomBytes(10).toString('hex'),
                     status: 'sent',
-                    dueDate: null,
-                    hideDocumentDetails: false,
                     templateId: null,
                     templateConfig: null,
-                    customer: existing.customer,
-                    shippingAddress: { sameAsBilling: true, name: '', address: '', gstin: '' },
-                    version: 'v1',
-                    lineItems: existing.lineItems,
-                    orderReferences: { buyersOrderNo: existing.soNumber },
-                    termsList: [],
-                    currency: existing.currency,
-                    validity: '',
-                    subtotal: existing.subtotal,
-                    taxRate: 0,
-                    taxAmount: existing.taxAmount,
-                    taxType: 'Tax',
-                    discountRate: 0,
-                    discountAmount: 0,
-                    grandTotal: existing.grandTotal,
-                    notes: existing.notes,
-                    fullTC: '',
-                    sellerCustomFields: [],
-                    customerCustomFields: [],
+                    ...fields,
+                    ...prepared.money,
+                    issuedAt: new Date(),
+                    salesOrderId: String(existing._id),
+                    stockIssue: { status: 'issued_by_sales_order', salesOrder: existing.soNumber },
+                    ...sellerSnapshot(tenant, settings),
                     brandLogo: tenant?.branding?.brandLogo || '',
+                    signatoryImage: tenant?.branding?.signatoryImage || '',
                     letterheadPage1: tenant?.branding?.letterheadPage1 || '',
                     letterheadPage2: tenant?.branding?.letterheadPage2 || '',
                     useUploadedLetterhead: tenant?.branding?.useUploadedLetterhead || false,
@@ -215,18 +222,14 @@ export async function PUT(req, context) {
                     companyTag1: tenant?.companyTag1 || '',
                     companyTag2: tenant?.companyTag2 || '',
                     companyTag3: tenant?.companyTag3 || '',
-                    sellerInfo: {
-                        name: tenant?.businessName,
-                        address: tenant?.contact?.address ? `${tenant.contact.address.line1}, ${tenant.contact.address.city}, ${tenant.contact.address.state} - ${tenant.contact.address.pin}` : '',
-                        phone: tenant?.contact?.phone || '',
-                        email: tenant?.contact?.email || '',
-                        gstin: tenant?.contact?.gstin || '',
-                    },
+                    sellerInfo: sellerInfoOf(tenant),
                     createdAt: new Date(),
                     updatedAt: new Date(),
                 };
 
                 const invResult = await db.collection('tenant_documents').insertOne(invoiceDoc);
+                // The sales voucher, as for any issued invoice.
+                await completeIssue(db, { tenant, user, docId: invResult.insertedId, doc: invoiceDoc, stockPlan: null, warehouse: null });
                 update.invoiceDocumentId = invResult.insertedId.toString();
                 update.invoiceDocNumber = docNumber;
 

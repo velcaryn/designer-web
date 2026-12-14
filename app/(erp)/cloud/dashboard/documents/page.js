@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { toast } from 'react-hot-toast';
 import { generateWhatsAppPayload } from '@/lib/shareEngine';
 import { SkeletonPage } from '@/components/ui/skeleton';
-import { CheckCircle2, Link2, MessageSquare, Pencil, Trash2 } from 'lucide-react';
+import { CheckCircle2, Link2, MessageSquare, Pencil, Trash2, Ban, FileDown } from 'lucide-react';
 
 export default function CloudDocumentsPage() {
     const [documents, setDocuments] = useState([]);
@@ -22,6 +22,25 @@ export default function CloudDocumentsPage() {
     const filtered = filter === 'all' ? documents
         : filter === 'Notes' ? documents.filter(d => d.docType === 'CreditNote' || d.docType === 'DebitNote')
         : documents.filter(d => d.docType === filter);
+
+    // Cancelling an issued invoice puts its goods back in stock and reverses
+    // its sales voucher; the invoice stays on file, marked cancelled.
+    async function handleCancel(doc) {
+        const reason = window.prompt(`Cancel invoice ${doc.docNumber}? Its goods go back into stock and its ledger entry is reversed. It stays on file, marked cancelled.\n\nReason for cancelling:`);
+        if (reason === null) return;
+        if (!reason.trim()) { toast.error('A reason is needed to cancel an invoice.'); return; }
+        try {
+            const res = await fetch(`/api/cloud/documents/${doc._id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'cancel', reason }),
+            });
+            const data = await res.json();
+            if (!res.ok) { toast.error(data.error || 'Could not cancel the invoice.'); return; }
+            toast.success(`${doc.docNumber} cancelled.${data.stockReturned ? ` ${data.stockReturned} stock line(s) returned.` : ''}`);
+            loadDocs();
+        } catch { toast.error('Network error.'); }
+    }
 
     async function handleCreateNote() {
         if (!noteForm.amount || Number(noteForm.amount) <= 0) return toast.error('Enter a valid amount.');
@@ -133,11 +152,11 @@ export default function CloudDocumentsPage() {
                                             {(() => {
                                                 const typeColors = {
                                                     Invoice: { bg: 'var(--accent-subtle)', color: 'var(--accent)' },
-                                                    Quote: { bg: '#e0f2fe', color: '#0369a1' },
+                                                    Quote: { bg: 'var(--status-info-bg)', color: 'var(--status-info-fg)' },
                                                     CreditNote: { bg: 'var(--status-success-bg)', color: 'var(--status-success-fg)' },
                                                     DebitNote: { bg: 'var(--status-danger-bg)', color: 'var(--status-danger-fg)' },
                                                 };
-                                                const tc = typeColors[doc.docType] || { bg: '#f3f4f6', color: 'var(--text-muted)' };
+                                                const tc = typeColors[doc.docType] || { bg: 'var(--status-neutral-bg)', color: 'var(--status-neutral-fg)' };
                                                 return (
                                                     <span style={{ padding: '3px 10px', borderRadius: '12px', fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', background: tc.bg, color: tc.color }}>
                                                         {doc.docType === 'CreditNote' ? 'Credit Note' : doc.docType === 'DebitNote' ? 'Debit Note' : doc.docType}
@@ -157,15 +176,16 @@ export default function CloudDocumentsPage() {
                                                     overdue: { bg: 'var(--status-danger-bg)', color: 'var(--status-danger-fg)' },
                                                     sent: { bg: 'var(--status-success-bg)', color: 'var(--status-success-fg)' },
                                                     draft: { bg: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' },
+                                                    cancelled: { bg: 'var(--status-danger-bg)', color: 'var(--status-danger-fg)' },
                                                 };
-                                                const c = colors[s] || { bg: '#f3f4f6', color: 'var(--text-muted)' };
+                                                const c = colors[s] || { bg: 'var(--status-neutral-bg)', color: 'var(--status-neutral-fg)' };
                                                 return (
                                                     <span style={{ padding: '3px 10px', borderRadius: '12px', fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', background: c.bg, color: c.color }}>
                                                         {String(s).replace(/_/g, ' ')}
                                                     </span>
                                                 );
                                             })()}
-                                            {doc.docType === 'Invoice' && doc.balanceDue > 0 && doc.status !== 'draft' && (
+                                            {doc.docType === 'Invoice' && doc.balanceDue > 0 && doc.status !== 'draft' && doc.status !== 'cancelled' && (
                                                 <div style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '3px' }}>Bal: {money(doc.balanceDue, doc.currency)}</div>
                                             )}
                                         </td>
@@ -175,25 +195,31 @@ export default function CloudDocumentsPage() {
                                                 {publicUrl && (
                                                     <>
                                                         <a href={publicUrl} target="_blank" rel="noreferrer" style={btnSmall}><Link2 size={14} aria-hidden="true" /> View</a>
-                                                        <button onClick={() => handleShare(doc)} style={{ ...btnSmall, background: 'var(--status-success-bg)', color: '#166534' }}><MessageSquare size={14} aria-hidden="true" /> Share</button>
+                                                        <button onClick={() => handleShare(doc)} style={{ ...btnSmall, background: 'var(--status-success-bg)', color: 'var(--status-success-fg)' }}><MessageSquare size={14} aria-hidden="true" /> Share</button>
                                                     </>
                                                 )}
-                                                {doc.docType !== 'CreditNote' && doc.docType !== 'DebitNote' && (
-                                                    <Link href={`/cloud/dashboard/documents/new?edit=${doc._id}`} style={{ ...btnSmall, background: 'var(--accent-subtle)', color: '#6d28d9' }}><Pencil size={14} aria-hidden="true" /> Edit</Link>
+                                                {doc.docType === 'Invoice' && doc.status !== 'draft' && (
+                                                    <a href={`/api/cloud/documents/${doc._id}/pdf`} target="_blank" rel="noreferrer" style={btnSmall}><FileDown size={14} aria-hidden="true" /> PDF</a>
+                                                )}
+                                                {doc.docType !== 'CreditNote' && doc.docType !== 'DebitNote' && !(doc.docType === 'Invoice' && doc.status !== 'draft') && (
+                                                    <Link href={`/cloud/dashboard/documents/new?edit=${doc._id}`} style={{ ...btnSmall, background: 'var(--accent-subtle)', color: 'var(--accent)' }}><Pencil size={14} aria-hidden="true" /> Edit</Link>
                                                 )}
                                                 {doc.docType === 'Quote' && (
-                                                    <Link href={`/cloud/dashboard/documents/new?convert=${doc._id}`} style={{ ...btnSmall, background: 'var(--status-success-bg)', color: '#166534' }}>
+                                                    <Link href={`/cloud/dashboard/documents/new?convert=${doc._id}`} style={{ ...btnSmall, background: 'var(--status-success-bg)', color: 'var(--status-success-fg)' }}>
                                                         🧾 Convert to Inv
                                                     </Link>
                                                 )}
-                                                {doc.docType === 'Invoice' && doc.status !== 'draft' && doc.balanceDue > 0 && (
-                                                    <button onClick={() => handleMarkPaid(doc)} style={{ ...btnSmall, background: 'var(--status-success-bg)', color: '#166534' }}><CheckCircle2 size={14} aria-hidden="true" /> Mark Paid</button>
+                                                {doc.docType === 'Invoice' && doc.status !== 'draft' && doc.status !== 'cancelled' && (doc.paidAmount || 0) === 0 && (
+                                                    <button onClick={() => handleCancel(doc)} style={{ ...btnSmall, background: 'var(--status-danger-bg)', color: 'var(--status-danger-fg)' }}><Ban size={14} aria-hidden="true" /> Cancel</button>
                                                 )}
-                                                {doc.docType === 'Invoice' && doc.status !== 'draft' && (
-                                                    <button onClick={() => setNoteInvoice(doc)} style={{ ...btnSmall, background: 'var(--status-warning-bg)', color: '#92400e' }}>📝 Note</button>
+                                                {doc.docType === 'Invoice' && doc.status !== 'draft' && doc.status !== 'cancelled' && doc.balanceDue > 0 && (
+                                                    <button onClick={() => handleMarkPaid(doc)} style={{ ...btnSmall, background: 'var(--status-success-bg)', color: 'var(--status-success-fg)' }}><CheckCircle2 size={14} aria-hidden="true" /> Mark Paid</button>
+                                                )}
+                                                {doc.docType === 'Invoice' && doc.status !== 'draft' && doc.status !== 'cancelled' && (
+                                                    <button onClick={() => setNoteInvoice(doc)} style={{ ...btnSmall, background: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}>📝 Note</button>
                                                 )}
                                                 {doc.status === 'draft' && (
-                                                    <button onClick={() => handleDelete(doc._id)} style={{ ...btnSmall, background: 'var(--status-danger-bg)', color: '#991b1b' }}><Trash2 size={14} aria-hidden="true" /> </button>
+                                                    <button onClick={() => handleDelete(doc._id)} style={{ ...btnSmall, background: 'var(--status-danger-bg)', color: 'var(--status-danger-fg)' }}><Trash2 size={14} aria-hidden="true" /> </button>
                                                 )}
                                             </div>
                                         </td>
@@ -208,22 +234,22 @@ export default function CloudDocumentsPage() {
             {noteInvoice && (
                 <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2000, padding: 20, backdropFilter: 'blur(4px)' }} onClick={() => setNoteInvoice(null)}>
                     <div style={{ background: 'var(--surface)', borderRadius: 16, width: '100%', maxWidth: 440, padding: 24, boxShadow: '0 20px 60px rgba(45,23,82,0.25)' }} onClick={e => e.stopPropagation()}>
-                        <h2 style={{ margin: '0 0 16px', fontSize: 16, fontWeight: 800, color: 'var(--secondary-color)' }}>Issue Note for {noteInvoice.docNumber}</h2>
+                        <h2 style={{ margin: '0 0 16px', fontSize: 16, fontWeight: 800, color: 'var(--text-main)' }}>Issue Note for {noteInvoice.docNumber}</h2>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary-color)', textTransform: 'uppercase' }}>Note Type</span>
-                                <select value={noteForm.noteType} onChange={e => setNoteForm(p => ({ ...p, noteType: e.target.value }))} style={{ border: '1.5px solid #e2e0ea', borderRadius: 8, padding: '10px 12px', fontSize: 14, fontFamily: 'inherit' }}>
+                                <select value={noteForm.noteType} onChange={e => setNoteForm(p => ({ ...p, noteType: e.target.value }))} style={{ border: '1.5px solid var(--border-strong)', borderRadius: 8, padding: '10px 12px', fontSize: 14, fontFamily: 'inherit', background: 'var(--surface-sunken)', color: 'var(--text-main)' }}>
                                     <option value="CreditNote">Credit Note (reduces balance owed)</option>
                                     <option value="DebitNote">Debit Note (increases balance owed)</option>
                                 </select>
                             </label>
                             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary-color)', textTransform: 'uppercase' }}>Amount (₹) *</span>
-                                <input type="number" onFocus={(e) => e.target.select()} step="0.01" value={noteForm.amount} onChange={e => setNoteForm(p => ({ ...p, amount: e.target.value }))} style={{ border: '1.5px solid #e2e0ea', borderRadius: 8, padding: '10px 12px', fontSize: 14, fontFamily: 'inherit' }} />
+                                <input type="number" onFocus={(e) => e.target.select()} step="0.01" value={noteForm.amount} onChange={e => setNoteForm(p => ({ ...p, amount: e.target.value }))} style={{ border: '1.5px solid var(--border-strong)', borderRadius: 8, padding: '10px 12px', fontSize: 14, fontFamily: 'inherit', background: 'var(--surface-sunken)', color: 'var(--text-main)' }} />
                             </label>
                             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary-color)', textTransform: 'uppercase' }}>Reason *</span>
-                                <textarea rows={2} value={noteForm.reason} onChange={e => setNoteForm(p => ({ ...p, reason: e.target.value }))} placeholder="e.g. Damaged goods returned, pricing correction..." style={{ border: '1.5px solid #e2e0ea', borderRadius: 8, padding: '10px 12px', fontSize: 14, fontFamily: 'inherit' }} />
+                                <textarea rows={2} value={noteForm.reason} onChange={e => setNoteForm(p => ({ ...p, reason: e.target.value }))} placeholder="e.g. Damaged goods returned, pricing correction..." style={{ border: '1.5px solid var(--border-strong)', borderRadius: 8, padding: '10px 12px', fontSize: 14, fontFamily: 'inherit', background: 'var(--surface-sunken)', color: 'var(--text-main)' }} />
                             </label>
                         </div>
                         <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end', marginTop: 20 }}>

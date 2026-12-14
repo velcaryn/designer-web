@@ -1,10 +1,11 @@
 import crypto from 'crypto';
 import clientPromise, { DB_NAME } from '@/lib/mongodb';
-import { DOC_TYPE_CODES, nextRunFrom } from '@/lib/erpHelpers';
+import { nextRunFrom } from '@/lib/erpHelpers';
 import { safeError } from '@/lib/apiError';
 import { postSalesVoucherFromInvoice } from '@/lib/cloud/accounting/voucherEngine';
 import { postToLedger } from '@/lib/cloud/accounting/postingBridge';
-import { buildTaxBlock } from '@/lib/cloud/accounting/tax';
+import { resolveInvoiceSettings } from '@/lib/cloud/invoice/settings';
+import { prepareMoney, numberFor, sellerInfoOf, sellerSnapshot } from '@/lib/cloud/invoice/issue';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,19 +37,20 @@ export async function GET(req) {
         for (const schedule of due) {
             try {
                 const tenant = await db.collection('tenants').findOne({ tenantId: schedule.tenantId });
-                const prefix = tenant?.branding?.docPrefix || schedule.tenantId.split('-')[1] || 'DOC';
-                const year = now.getFullYear();
-                const typeCode = DOC_TYPE_CODES.Invoice;
-
-                const lastDoc = await db.collection('tenant_documents')
-                    .find({ tenantId: schedule.tenantId, docNumber: { $regex: `^${prefix}-${year}-${typeCode}-` } })
-                    .sort({ docNumber: -1 }).limit(1).toArray();
-                let seq = 1;
-                if (lastDoc.length > 0) {
-                    const lastSeq = parseInt(lastDoc[0].docNumber.split('-').pop(), 10);
-                    if (!isNaN(lastSeq)) seq = lastSeq + 1;
-                }
-                const docNumber = `${prefix}-${year}-${typeCode}-${String(seq).padStart(4, '0')}`;
+                /*
+                 * Numbered from the same counter and priced by the same
+                 * arithmetic as an invoice raised by hand (lib/cloud/invoice),
+                 * so a recurring invoice can neither repeat a number nor carry
+                 * totals that were worked out once, months ago, in a browser.
+                 * It does not issue stock: a schedule has no warehouse.
+                 */
+                const settings = resolveInvoiceSettings(tenant);
+                const prepared = await prepareMoney(db, {
+                    tenant, settings, rawLines: schedule.lineItems, issuing: true, docType: 'Invoice',
+                    body: { customer: schedule.customer, discountType: 'percent', discountRate: schedule.discountRate || 0, skipStock: true },
+                });
+                if (prepared.error) throw new Error(prepared.error);
+                const docNumber = await numberFor(db, { tenant, settings, docType: 'Invoice', date: now });
                 const secretKey = crypto.randomBytes(10).toString('hex');
 
                 const invoiceDoc = {
@@ -62,36 +64,26 @@ export async function GET(req) {
                     dueDate: null,
                     recurringScheduleId: schedule._id.toString(),
                     customer: schedule.customer,
-                    lineItems: schedule.lineItems,
-                    subtotal: schedule.subtotal,
-                    taxAmount: schedule.taxAmount,
-                    taxType: 'Tax',
-                    grandTotal: schedule.grandTotal,
+                    ...prepared.money,
+                    issuedAt: now,
                     currency: schedule.currency,
                     notes: schedule.notes,
                     brandLogo: tenant?.branding?.brandLogo || '',
                     letterheadPage1: tenant?.branding?.letterheadPage1 || '',
                     letterheadPage2: tenant?.branding?.letterheadPage2 || '',
                     useUploadedLetterhead: tenant?.branding?.useUploadedLetterhead || false,
-                    sellerInfo: {
-                        name: tenant?.businessName,
-                        address: tenant?.contact?.address ? `${tenant.contact.address.line1}, ${tenant.contact.address.city}, ${tenant.contact.address.state} - ${tenant.contact.address.pin}` : '',
-                        phone: tenant?.contact?.phone || '',
-                        email: tenant?.contact?.email || '',
-                        gstin: tenant?.contact?.gstin || '',
-                    },
+                    sellerInfo: sellerInfoOf(tenant),
+                    ...sellerSnapshot(tenant, settings),
+                    printLayout: settings.wholesaleLayout ? 'wholesale' : 'standard',
+                    paperSize: settings.paperSize,
+                    billType: 'Credit',
+                    companyTag1: tenant?.companyTag1 || '',
+                    companyTag2: tenant?.companyTag2 || '',
+                    companyTag3: tenant?.companyTag3 || '',
                     createdAt: now,
                     updatedAt: now,
-                    /*
-                     * The GST split, same as a manually raised invoice. Without
-                     * it the sales voucher credits the whole tax-inclusive
-                     * amount to revenue - see lib/cloud/accounting/tax.js.
-                     */
-                    ...buildTaxBlock({
-                        grandTotal: schedule.grandTotal,
-                        taxAmount: schedule.taxAmount,
-                        taxType: 'Tax',
-                    }),
+                    // The GST split comes with prepared.money (buildTaxBlock via
+                    // priceInvoice), the same block a manual invoice stores.
                 };
 
                 const inserted = await db.collection('tenant_documents').insertOne(invoiceDoc);

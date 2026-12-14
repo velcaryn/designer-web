@@ -54,6 +54,9 @@ export async function PUT(req, context) {
         if (body.costPrice !== undefined) update.costPrice = parseFloat(body.costPrice) || 0;
         if (body.stockCount !== undefined) update.stockCount = parseInt(body.stockCount) || 0;
         if (body.specifications !== undefined) update.specifications = body.specifications;
+        if (body.manufacturer !== undefined) update.manufacturer = String(body.manufacturer || '').trim().slice(0, 60);
+        if (body.pack !== undefined) update.pack = String(body.pack || '').trim().slice(0, 30);
+        if (body.mrp !== undefined) update.mrp = Math.max(0, parseFloat(body.mrp) || 0);
         update.updatedAt = new Date();
 
         const updateObj = { $set: update };

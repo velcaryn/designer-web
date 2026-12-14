@@ -132,10 +132,14 @@ export async function PUT(req, context) {
                             batchNo: b.batchNo, expiry: b.expiry, balances,
                         });
                         if (check.error) return NextResponse.json({ error: `Line ${index + 1} (${line.product}): ${check.error}` }, { status: 400 });
-                        const move = { ...base, qty, batchNo: check.batchNo, expiryDate: check.expiryDate };
+                        // MRP is printed per batch on the pack, so it is recorded
+                        // per batch here and carried onto every invoice line
+                        // issued from this batch.
+                        const mrp = Math.round(Math.max(0, Number(b.mrp) || 0) * 100) / 100;
+                        const move = { ...base, qty, batchNo: check.batchNo, expiryDate: check.expiryDate, ...(mrp ? { mrp } : {}) };
                         applyToBalances(balances, move);
                         planned.push(move);
-                        lineBatches.push({ batchNo: check.batchNo, expiryDate: check.expiryDate, qty });
+                        lineBatches.push({ batchNo: check.batchNo, expiryDate: check.expiryDate, qty, ...(mrp ? { mrp } : {}) });
                     }
                     const receivedQty = lineBatches.reduce((s, b) => s + b.qty, 0);
                     if (receivedQty !== Math.abs(line.qty)) qtyNotes.push(`${line.product}: received ${receivedQty} of ${Math.abs(line.qty)} ordered`);

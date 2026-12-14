@@ -193,7 +193,7 @@ export async function GET(req) {
             invoices, quotes, salesOrders, leads, pipelineStages,
             stockMoves, products, warehouses, ledgerEntries,
         ] = await Promise.all([
-            db.collection('tenant_documents').find({ tenantId, docType: 'Invoice', status: { $ne: 'draft' } }).toArray(),
+            db.collection('tenant_documents').find({ tenantId, docType: 'Invoice', status: { $nin: ['draft', 'cancelled'] } }).toArray(),
             db.collection('tenant_documents').find({ tenantId, docType: 'Quote' }).toArray(),
             db.collection('erp_sales_orders').find({ tenantId }).toArray(),
             db.collection('erp_leads').find({ tenantId }).toArray(),

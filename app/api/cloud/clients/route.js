@@ -55,6 +55,10 @@ export async function POST(req) {
             email: String(email || '').trim().toLowerCase().slice(0, 200),
             address: String(address || '').trim().slice(0, 500),
             gstin: String(gstin || '').trim().toUpperCase().slice(0, 15),
+            // Medical wholesale: the buyer's drug licence(s) and, for a doctor,
+            // their council registration number, printed on every invoice.
+            drugLicenceNo: sanitizeStr(body.drugLicenceNo, 120),
+            registrationNo: sanitizeStr(body.registrationNo, 60),
             roles,
             company: sanitizeStr(body.company, 200),
             panNumber: sanitizeStr(body.panNumber, 10).toUpperCase(),

@@ -44,6 +44,8 @@ export async function PUT(req, context) {
         if (body.email !== undefined) update.email = String(body.email).trim().toLowerCase().slice(0, 200);
         if (body.address !== undefined) update.address = String(body.address).trim().slice(0, 500);
         if (body.gstin !== undefined) update.gstin = String(body.gstin).trim().toUpperCase().slice(0, 15);
+        if (body.drugLicenceNo !== undefined) update.drugLicenceNo = String(body.drugLicenceNo || '').trim().slice(0, 120);
+        if (body.registrationNo !== undefined) update.registrationNo = String(body.registrationNo || '').trim().slice(0, 60);
         if (body.roles !== undefined) {
             const roles = Array.isArray(body.roles) ? body.roles.filter(r => CONTACT_ROLES.includes(r)) : [];
             update.roles = roles.length ? roles : ['customer'];

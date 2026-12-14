@@ -2,12 +2,11 @@ import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
 import crypto from 'crypto';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
-import { permissionDenied } from '@/lib/permissions';
+import { permissionDenied, approvalBlocked } from '@/lib/permissions';
 import { computeInvoiceStatus, computeNoteAdjustments } from '@/lib/erpHelpers';
-import { postSalesVoucherFromInvoice } from '@/lib/cloud/accounting/voucherEngine';
-import { buildTaxBlock } from '@/lib/cloud/accounting/tax';
-import { postToLedger } from '@/lib/cloud/accounting/postingBridge';
-import { sanitizeLineBatches } from '@/lib/cloud/inventory/batches';
+import { resolveInvoiceSettings } from '@/lib/cloud/invoice/settings';
+import { peekDocumentNumber } from '@/lib/cloud/invoice/server';
+import { composeFields, prepareMoney, completeIssue, numberFor, sellerInfoOf, sellerSnapshot } from '@/lib/cloud/invoice/issue';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,28 +27,12 @@ export async function GET(req) {
             const tenant = await db.collection('tenants').findOne({ tenantId: user.tenantId });
             if (!tenant) return NextResponse.json({ error: 'Tenant not found.' }, { status: 404 });
 
-            const prefix = tenant.branding?.docPrefix || user.tenantId.split('-')[1] || 'DOC';
-            const year = new Date().getFullYear();
-            const typeCode = docType === 'Invoice' ? 'INV' : 'QT';
-
-            const lastDoc = await db.collection('tenant_documents')
-                .find({
-                    tenantId: user.tenantId,
-                    docNumber: { $regex: `^${prefix}-${year}-${typeCode}-` }
-                })
-                .sort({ docNumber: -1 })
-                .limit(1)
-                .toArray();
-
-            let seq = 1;
-            if (lastDoc.length > 0) {
-                const lastNum = lastDoc[0].docNumber;
-                const lastSeq = parseInt(lastNum.split('-').pop(), 10);
-                if (!isNaN(lastSeq)) seq = lastSeq + 1;
-            }
-
-            const nextNum = `${prefix}-${year}-${typeCode}-${String(seq).padStart(4, '0')}`;
-            return NextResponse.json({ nextNumber: nextNum });
+            const settings = resolveInvoiceSettings(tenant);
+            const type = docType === 'Invoice' ? 'Invoice' : 'Quote';
+            const nextNumber = await peekDocumentNumber(db, tenant, type, { numbering: settings.numbering });
+            // In a financial-year series the number is only taken when the
+            // invoice is issued; until then this is what it will most likely be.
+            return NextResponse.json({ nextNumber, assignedOnIssue: settings.numbering === 'fy' && type === 'Invoice', numbering: settings.numbering });
         }
 
         const documents = await db.collection('tenant_documents')
@@ -75,7 +58,7 @@ export async function GET(req) {
                     // Credit notes count like extra payment received; debit notes add to what's owed.
                     const effectivePaid = (paidMap[out._id] || 0) + (noteAdjustments.get(out._id) || 0);
                     out.paidAmount = effectivePaid;
-                    out.balanceDue = (d.grandTotal || 0) - effectivePaid;
+                    out.balanceDue = d.status === 'cancelled' ? 0 : (d.grandTotal || 0) - effectivePaid;
                     out.computedStatus = computeInvoiceStatus(d, effectivePaid);
                 }
                 return out;
@@ -95,50 +78,36 @@ export async function POST(req) {
         if (denied) return denied;
 
         const body = await req.json();
-        const {
-            docType = 'Quote', status = 'draft',
-            customer = {}, lineItems = [],
-            subtotal = 0, taxRate = 0, taxAmount = 0, taxType = 'Tax',
-            discountRate = 0, discountAmount = 0, grandTotal = 0,
-            currency = 'INR', validity = '30 days',
-            notes = '', fullTC = '',
-            sellerCustomFields = [], customerCustomFields = [],
-            orderReferences = {}, termsList = []
-        } = body;
+        const docType = ['Invoice', 'Quote'].includes(body.docType) ? body.docType : 'Quote';
+        const status = body.status === 'draft' ? 'draft' : 'sent';
+        const issuing = status !== 'draft';
 
         const db = await getCloudDb();
-
-        // Fetch tenant for branding/prefix
         const tenant = await db.collection('tenants').findOne({ tenantId: user.tenantId });
         if (!tenant) return NextResponse.json({ error: 'Tenant not found.' }, { status: 404 });
+        const settings = resolveInvoiceSettings(tenant);
 
-        const prefix = tenant.branding?.docPrefix || user.tenantId.split('-')[1] || 'DOC';
-        const year = new Date().getFullYear();
-        const typeCode = docType === 'Invoice' ? 'INV' : 'QT';
+        /*
+         * Every amount is recomputed here from the lines (lib/cloud/invoice/
+         * calc.js). Totals in the request are ignored: the browser shows the
+         * same arithmetic, but the stored invoice never trusts it.
+         */
+        const fields = composeFields(body, settings);
+        const prepared = await prepareMoney(db, { tenant, settings, body, rawLines: body.lineItems, issuing, docType });
+        if (prepared.error) return NextResponse.json({ error: prepared.error }, { status: prepared.status || 400 });
+        const { money, stockPlan, warehouse } = prepared;
 
-        let docNumber = body.docNumber ? String(body.docNumber).trim().slice(0, 100) : null;
-        let secretKey = crypto.randomBytes(10).toString('hex');
-
-        if (!docNumber) {
-            // Generate sequential doc number
-            const lastDoc = await db.collection('tenant_documents')
-                .find({
-                    tenantId: user.tenantId,
-                    docNumber: { $regex: `^${prefix}-${year}-${typeCode}-` }
-                })
-                .sort({ docNumber: -1 })
-                .limit(1)
-                .toArray();
-
-            let seq = 1;
-            if (lastDoc.length > 0) {
-                const lastNum = lastDoc[0].docNumber;
-                const lastSeq = parseInt(lastNum.split('-').pop(), 10);
-                if (!isNaN(lastSeq)) seq = lastSeq + 1;
-            }
-
-            docNumber = `${prefix}-${year}-${typeCode}-${String(seq).padStart(4, '0')}`;
+        if (issuing) {
+            const blocked = approvalBlocked(user, tenant, docType === 'Invoice' ? 'invoice' : 'quote', money.grandTotal);
+            if (blocked) return blocked;
         }
+
+        // A financial-year series is numbered only when an invoice is issued,
+        // so a deleted draft never leaves a gap. Quotes are numbered at once.
+        const numberNow = issuing || docType !== 'Invoice' || settings.numbering !== 'fy';
+        const docNumber = numberNow
+            ? await numberFor(db, { tenant, settings, docType, requested: body.docNumber })
+            : null;
 
         // Snapshot the chosen template's config onto the document at creation time (mirrors
         // how tenant branding is already snapshotted below) - editing/deleting a template
@@ -153,148 +122,50 @@ export async function POST(req) {
             }
         }
 
+        const { placeOfSupplyInput, ...rest } = fields;
         const doc = {
             tenantId: user.tenantId,
             businessName: tenant.businessName,
             brandColor: tenant.branding?.customHexColor || '#4A1088',
-            docType: String(docType).trim().slice(0, 20),
+            docType,
             docNumber,
-            secretKey,
-            status: String(status).trim(),
-            dueDate: body.dueDate ? new Date(body.dueDate) : null,
-            hideDocumentDetails: !!body.hideDocumentDetails,
+            secretKey: crypto.randomBytes(10).toString('hex'),
+            status,
             templateId,
             templateConfig,
-            customer: {
-                name: String(customer.name || '').trim().slice(0, 200),
-                company: String(customer.company || '').trim().slice(0, 200),
-                phone: String(customer.phone || '').trim().slice(0, 20),
-                email: String(customer.email || '').trim().toLowerCase().slice(0, 200),
-                address: String(customer.address || '').trim().slice(0, 500),
-                gstin: String(customer.gstin || '').trim().toUpperCase().slice(0, 15),
-            },
-            shippingAddress: {
-                sameAsBilling: body.shippingAddress?.sameAsBilling !== false,
-                name: String(body.shippingAddress?.name || '').trim().slice(0, 200),
-                address: String(body.shippingAddress?.address || '').trim().slice(0, 500),
-                gstin: String(body.shippingAddress?.gstin || '').trim().toUpperCase().slice(0, 15),
-            },
-            version: body.version === 'v2' ? 'v2' : 'v1',
-            lineItems: (lineItems || []).slice(0, 50).map(item => ({
-                product: String(item.product || '').trim().slice(0, 200),
-                description: String(item.description || '').trim().slice(0, 500),
-                hsnCode: String(item.hsnCode || '').trim().slice(0, 20),
-                qty: parseFloat(item.qty) || 0,
-                unit: String(item.unit || 'Nos').trim().slice(0, 20),
-                unitPrice: parseFloat(item.unitPrice) || 0,
-                totalPrice: parseFloat(item.totalPrice) || 0,
-                taxRate: parseFloat(item.taxRate) || 0,
-                // Batches issued against this line (from sales fulfilment);
-                // kept through edits so the printed invoice still shows them.
-                ...(sanitizeLineBatches(item.batches) ? { batches: sanitizeLineBatches(item.batches) } : {}),
-            })),
-            orderReferences: {
-                deliveryNote: String(orderReferences.deliveryNote || '').trim().slice(0, 200),
-                termsOfPayment: String(orderReferences.termsOfPayment || '').trim().slice(0, 200),
-                suppliersRef: String(orderReferences.suppliersRef || '').trim().slice(0, 200),
-                buyersOrderNo: String(orderReferences.buyersOrderNo || '').trim().slice(0, 200),
-                buyersOrderDate: String(orderReferences.buyersOrderDate || '').trim().slice(0, 50),
-                despatchDocumentNo: String(orderReferences.despatchDocumentNo || '').trim().slice(0, 200),
-                despatchedThrough: String(orderReferences.despatchedThrough || '').trim().slice(0, 200),
-                destination: String(orderReferences.destination || '').trim().slice(0, 200),
-                eWayBillNo: String(orderReferences.eWayBillNo || '').trim().slice(0, 200),
-                termsOfDelivery: String(orderReferences.termsOfDelivery || '').trim().slice(0, 200),
-                deliveryContactPerson: String(orderReferences.deliveryContactPerson || '').trim().slice(0, 200),
-                deliveryContactNumber: String(orderReferences.deliveryContactNumber || '').trim().slice(0, 50),
-            },
-            termsList: (termsList || []).slice(0, 30).map(t => ({
-                key: String(t.key || '').trim().slice(0, 100),
-                value: String(t.value || '').trim().slice(0, 500),
-            })),
-            currency: String(currency).trim().slice(0, 5),
-            validity: String(validity).trim().slice(0, 50),
-            subtotal: parseFloat(subtotal) || 0,
-            taxRate: parseFloat(taxRate) || 0,
-            taxAmount: parseFloat(taxAmount) || 0,
-            taxType: String(taxType).trim().slice(0, 20),
-            discountRate: parseFloat(discountRate) || 0,
-            discountAmount: parseFloat(discountAmount) || 0,
-            grandTotal: parseFloat(grandTotal) || 0,
-            /*
-             * THE GST SPLIT, PERSISTED ON THE DOCUMENT.
-             *
-             * The general ledger needs to know how much of this invoice is
-             * taxable value and how much is CGST / SGST / IGST. It used to try
-             * to read exactly these five fields and they did not exist, so every
-             * sales voucher credited the full tax-inclusive amount to revenue
-             * and posted nothing to the GST liability ledgers.
-             *
-             * Derived through the shared tax module so the invoice and the
-             * voucher can never disagree about the same numbers, and stored
-             * rather than recomputed at posting time so a later change to the
-             * split rules cannot silently restate an invoice already issued.
-             */
-            ...buildTaxBlock({
-                grandTotal: parseFloat(grandTotal) || 0,
-                taxAmount: parseFloat(taxAmount) || 0,
-                taxType: String(taxType || '').trim(),
-            }),
-            notes: String(notes || '').trim().slice(0, 2000),
-            fullTC: String(fullTC || '').trim().slice(0, 10000),
-            sellerCustomFields: sellerCustomFields || [],
-            customerCustomFields: customerCustomFields || [],
+            ...rest,
+            ...money,
+            ...(issuing ? { issuedAt: new Date() } : {}),
+            ...sellerSnapshot(tenant, settings),
             brandLogo: tenant.branding?.brandLogo || '',
+            signatoryImage: tenant.branding?.signatoryImage || '',
             letterheadPage1: tenant.branding?.letterheadPage1 || '',
             letterheadPage2: tenant.branding?.letterheadPage2 || '',
             useUploadedLetterhead: tenant.branding?.useUploadedLetterhead || false,
             companyTag1: tenant.companyTag1 || '',
             companyTag2: tenant.companyTag2 || '',
             companyTag3: tenant.companyTag3 || '',
-            sellerInfo: {
-                name: tenant.businessName,
-                address: tenant.contact?.address ? `${tenant.contact.address.line1}, ${tenant.contact.address.city}, ${tenant.contact.address.state} - ${tenant.contact.address.pin}` : '',
-                phone: tenant.contact?.phone || '',
-                email: tenant.contact?.email || '',
-                gstin: tenant.contact?.gstin || '',
-            },
+            sellerInfo: sellerInfoOf(tenant),
+            warehouseId: warehouse ? String(warehouse._id) : (body.warehouseId ? String(body.warehouseId).slice(0, 40) : null),
             createdAt: new Date(),
             updatedAt: new Date(),
         };
 
         const result = await db.collection('tenant_documents').insertOne(doc);
 
-        /*
-         * Post the sales voucher into the general ledger.
-         *
-         * AWAITED. This was fire-and-forget with an empty .catch, which meant
-         * two things: on a serverless host the lambda could be frozen before the
-         * voucher was written, and any failure left no trace at all. Awaiting
-         * costs this request a few milliseconds and is the difference between a
-         * ledger that matches the invoice register and one that quietly does not.
-         *
-         * Still non-fatal - the invoice stands even if the posting fails - but
-         * the failure is now logged and stamped onto the document, so it appears
-         * on the unposted worklist instead of vanishing.
-         */
-        if (docType === 'Invoice' && status !== 'draft') {
-            await postToLedger(db, {
-                tenantId: user.tenantId,
-                collection: 'tenant_documents',
-                documentId: result.insertedId,
-                label: 'invoice',
-            }, () => postSalesVoucherFromInvoice(
-                db,
-                user.tenantId,
-                { ...doc, _id: result.insertedId },
-                user.username || user.email || user.sub
-            ));
-        }
+        // Stock out by batch, then the sales voucher: both awaited and both
+        // stamped on the document, so a failure is visible, not silent.
+        const warnings = issuing
+            ? await completeIssue(db, { tenant, user, docId: result.insertedId, doc, stockPlan, warehouse })
+            : [];
 
         return NextResponse.json({
             success: true,
             _id: result.insertedId.toString(),
             docNumber,
-            secretKey,
+            secretKey: doc.secretKey,
+            grandTotal: doc.grandTotal,
+            warnings,
         });
     } catch (err) {
         return NextResponse.json({ error: safeCloudError(err, 'POST /api/cloud/documents') }, { status: 500 });

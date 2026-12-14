@@ -67,6 +67,7 @@ export async function POST(req) {
         const invoice = await db.collection('tenant_documents').findOne({ _id: new ObjectId(invoiceId), tenantId: user.tenantId, docType: 'Invoice' });
         if (!invoice) return NextResponse.json({ error: 'Invoice not found.' }, { status: 404 });
         if (invoice.status === 'draft') return NextResponse.json({ error: 'Invoice must be sent before issuing a note against it.' }, { status: 400 });
+        if (invoice.status === 'cancelled') return NextResponse.json({ error: 'This invoice is cancelled. A note cannot be issued against it.' }, { status: 400 });
 
         if (noteType === 'CreditNote') {
             const [payments, existingNotes] = await Promise.all([

@@ -23,7 +23,7 @@ export async function GET(req) {
         const db = await getCloudDb();
 
         const invoices = await db.collection('tenant_documents')
-            .find({ tenantId: user.tenantId, docType: 'Invoice', status: { $ne: 'draft' } })
+            .find({ tenantId: user.tenantId, docType: 'Invoice', status: { $nin: ['draft', 'cancelled'] } })
             .toArray();
 
         const invoiceIds = invoices.map(d => d._id.toString());

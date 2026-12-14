@@ -89,7 +89,7 @@ export async function GET(req) {
                     grandTotal: d.grandTotal || 0,
                     currency: d.currency || 'INR',
                     status: isInvoice ? computeInvoiceStatus(d, paid) : (d.status || 'draft'),
-                    balanceDue: isInvoice ? Math.max(0, (d.grandTotal || 0) - paid) : null,
+                    balanceDue: isInvoice && d.status !== 'cancelled' ? Math.max(0, (d.grandTotal || 0) - paid) : null,
                 };
             });
         }

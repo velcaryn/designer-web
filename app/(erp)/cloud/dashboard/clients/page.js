@@ -44,7 +44,7 @@ function ClientsPanel() {
     const [showForm, setShowForm] = useState(false);
     const [editId, setEditId] = useState(null);
     const [saving, setSaving] = useState(false);
-    const [form, setForm] = useState({ name: '', contactPerson: '', phone: '', email: '', address: '', gstin: '', isVendor: false });
+    const [form, setForm] = useState({ name: '', contactPerson: '', phone: '', email: '', address: '', gstin: '', drugLicenceNo: '', registrationNo: '', isVendor: false });
 
     // CSV states
     const [csvData, setCsvData] = useState([]);
@@ -84,12 +84,12 @@ function ClientsPanel() {
     }
 
     function resetForm() {
-        setForm({ name: '', contactPerson: '', phone: '', email: '', address: '', gstin: '', isVendor: false });
+        setForm({ name: '', contactPerson: '', phone: '', email: '', address: '', gstin: '', drugLicenceNo: '', registrationNo: '', isVendor: false });
         triggerForm(false);
     }
 
     function startEdit(c) {
-        setForm({ name: c.name || '', contactPerson: c.contactPerson || '', phone: c.phone || '', email: c.email || '', address: c.address || '', gstin: c.gstin || '', isVendor: (c.roles || []).includes('vendor') });
+        setForm({ name: c.name || '', contactPerson: c.contactPerson || '', phone: c.phone || '', email: c.email || '', address: c.address || '', gstin: c.gstin || '', drugLicenceNo: c.drugLicenceNo || '', registrationNo: c.registrationNo || '', isVendor: (c.roles || []).includes('vendor') });
         setEditId(c._id);
         triggerForm(true, true);
     }
@@ -256,6 +256,14 @@ function ClientsPanel() {
                         <div>
                             <label style={labelStyle}>GSTIN</label>
                             <input style={inputStyle} placeholder="33AAAAA1234A1Z1" maxLength="15" value={form.gstin} onChange={e => setForm(p => ({ ...p, gstin: e.target.value.toUpperCase() }))} />
+                        </div>
+                        <div>
+                            <label style={labelStyle}>Drug Licence No</label>
+                            <input style={inputStyle} placeholder="TN/TNN/20B/00000, TN/TNN/21B/00000" value={form.drugLicenceNo} onChange={e => setForm(p => ({ ...p, drugLicenceNo: e.target.value.toUpperCase() }))} />
+                        </div>
+                        <div>
+                            <label style={labelStyle}>Registration No</label>
+                            <input style={inputStyle} placeholder="Doctor's council registration, if any" value={form.registrationNo} onChange={e => setForm(p => ({ ...p, registrationNo: e.target.value }))} />
                         </div>
                         <div className="full-width">
                             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, color: 'var(--secondary-color)', cursor: 'pointer' }}>

@@ -33,6 +33,8 @@ export async function POST(req) {
                 email: String(item.email || '').trim().toLowerCase().slice(0, 200),
                 address: String(item.address || '').trim().slice(0, 500),
                 gstin: String(item.gstin || '').trim().toUpperCase().slice(0, 15),
+                drugLicenceNo: String(item.drugLicenceNo || '').trim().slice(0, 120),
+                registrationNo: String(item.registrationNo || '').trim().slice(0, 60),
                 createdAt: new Date(),
                 updatedAt: new Date()
             };

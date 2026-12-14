@@ -37,7 +37,7 @@ export async function GET(req) {
         // unposted is correct rather than a problem worth showing.
         const invoices = await findUnposted(db, user.tenantId, {
             collection: 'tenant_documents',
-            match: { docType: 'Invoice', status: { $ne: 'draft' } },
+            match: { docType: 'Invoice', status: { $nin: ['draft', 'cancelled'] } },
         });
 
         const payments = await findUnposted(db, user.tenantId, {

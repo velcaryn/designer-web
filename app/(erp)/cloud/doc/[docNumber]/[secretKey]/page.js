@@ -229,13 +229,19 @@ export default async function CloudDocPublicPage(props) {
                                 <span>- {currency} {fmt(doc.discountAmount)}</span>
                             </div>
                         )}
+                        {doc.freightAmount > 0 && (
+                            <div className="cd-summary-row">
+                                <span>Freight</span>
+                                <span>{currency} {fmt(doc.freightAmount)}</span>
+                            </div>
+                        )}
                         {doc.taxAmount > 0 && (
                             <div className="cd-summary-row">
                                 <span>Total Tax</span>
                                 <span>{currency} {fmt(doc.taxAmount)}</span>
                             </div>
                         )}
-                        {doc.roundOff !== 0 && (
+                        {Number(doc.roundOff) !== 0 && Number.isFinite(Number(doc.roundOff)) && (
                             <div className="cd-summary-row">
                                 <span>Round Off</span>
                                 <span>{doc.roundOff > 0 ? '+' : ''}{currency} {fmt(doc.roundOff)}</span>

@@ -147,7 +147,7 @@ export async function GET(req) {
 
         // ── Everything else is invoice-backed ───────────────────────────────
         const invoices = await db.collection('tenant_documents')
-            .find({ tenantId, docType: 'Invoice', status: { $ne: 'draft' } }).toArray();
+            .find({ tenantId, docType: 'Invoice', status: { $nin: ['draft', 'cancelled'] } }).toArray();
         if (!invoices.length) return NextResponse.json(empty);
 
         const invoiceIds = invoices.map(d => d._id.toString());

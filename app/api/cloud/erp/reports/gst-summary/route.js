@@ -30,7 +30,7 @@ export async function GET(req) {
 
         const [invoices, purchaseOrders] = await Promise.all([
             db.collection('tenant_documents').find({
-                tenantId, docType: 'Invoice', status: { $ne: 'draft' },
+                tenantId, docType: 'Invoice', status: { $nin: ['draft', 'cancelled'] },
                 createdAt: { $gte: periodStart, $lt: periodEnd },
             }).toArray(),
             db.collection('erp_purchase_orders').find({

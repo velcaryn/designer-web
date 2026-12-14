@@ -70,6 +70,7 @@ export async function POST(req) {
         if (!invoice) return NextResponse.json({ error: 'Invoice not found.' }, { status: 404 });
         if (invoice.docType !== 'Invoice') return NextResponse.json({ error: 'Payments can only be recorded against invoices.' }, { status: 400 });
         if (invoice.status === 'draft') return NextResponse.json({ error: 'Invoice must be sent before recording a payment.' }, { status: 400 });
+        if (invoice.status === 'cancelled') return NextResponse.json({ error: 'This invoice is cancelled. A payment cannot be recorded against it.' }, { status: 400 });
 
         const existingPayments = await db.collection('erp_payments').find({ tenantId: user.tenantId, documentId }).toArray();
         const alreadyPaid = existingPayments.reduce((s, p) => s + p.amount, 0);

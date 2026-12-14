@@ -10,9 +10,10 @@ import {
     Building2, MapPin, Palette, FileText,
     ShieldCheck, Sparkles, Users, Upload, Trash2,
     Check, ArrowRight, ExternalLink, KeyRound, Lock,
-    FileCheck2, ShieldAlert, PackageCheck, Plug
+    FileCheck2, ShieldAlert, PackageCheck, Plug, Receipt
 } from 'lucide-react';
 import { INVENTORY_DEFAULTS, sanitizeInventorySettings } from '@/lib/cloud/inventory/batches';
+import { INVOICE_DEFAULTS, PAPER_SIZES, NUMBERING_FORMATS, BILL_TYPES, resolveInvoiceSettings } from '@/lib/cloud/invoice/settings';
 import IntegrationKeys from '@/components/cloud-app/config/IntegrationKeys';
 import { contact } from '@/config/site';
 
@@ -43,6 +44,7 @@ const SECTIONS = [
     { key: 'thresholds', label: 'Approval Limits', icon: ShieldCheck, blurb: 'Financial document approval thresholds for non-admin team members.' },
     { key: 'tax', label: 'Tax Profiles & Rates', icon: FileCheck2, blurb: 'Configure GST rates, HSN codes, and place-of-supply tax profiles.' },
     { key: 'inventory', label: 'Batches & Expiry', icon: PackageCheck, blurb: 'Batch numbers and expiry dates on every stock movement.' },
+    { key: 'invoicing', label: 'Invoicing', icon: Receipt, blurb: 'Invoice layout and paper, numbering, bank details, and stock issued on invoice.' },
     { key: 'appearance', label: 'Appearance', icon: Sparkles, blurb: 'Workspace color theme and navigation icon pack preferences.' },
     { key: 'security', label: 'Logins & Security', icon: Users, blurb: 'Account credentials and workspace authentication management.' },
     { key: 'integrations', label: 'Integrations', icon: Plug, blurb: 'Keys for other systems that post into these books, such as Velcaryn Connect.' },
@@ -72,8 +74,8 @@ const emptyForm = () => ({
 
 const emptyThresholds = () => ({ po: '', quote: '', invoice: '' });
 
-const formSignature = (f, t, inv) =>
-    JSON.stringify({ f, t, inv }, (k, v) => ((k === 'brandLogo' || k === 'signatoryImage') ? (v ? 'set' : '') : v));
+const formSignature = (f, t, inv, bill) =>
+    JSON.stringify({ f, t, inv, bill }, (k, v) => ((k === 'brandLogo' || k === 'signatoryImage') ? (v ? 'set' : '') : v));
 
 export default function CloudConfigPage() {
     const [loading, setLoading] = useState(true);
@@ -84,6 +86,8 @@ export default function CloudConfigPage() {
     const [form, setForm] = useState(emptyForm);
     const [thresholds, setThresholds] = useState(emptyThresholds);
     const [inventory, setInventory] = useState(() => ({ ...INVENTORY_DEFAULTS }));
+    const [invoicing, setInvoicing] = useState(() => ({ ...INVOICE_DEFAULTS, bank: { ...INVOICE_DEFAULTS.bank } }));
+    const setBank = (k, v) => setInvoicing(p => ({ ...p, bank: { ...p.bank, [k]: v } }));
     const [tenantInfo, setTenantInfo] = useState(null);
 
     // Password reset state
@@ -91,7 +95,7 @@ export default function CloudConfigPage() {
     const [pwdSaving, setPwdSaving] = useState(false);
     const [pwdErr, setPwdErr] = useState('');
 
-    const currentSig = useMemo(() => formSignature(form, thresholds, inventory), [form, thresholds, inventory]);
+    const currentSig = useMemo(() => formSignature(form, thresholds, inventory, invoicing), [form, thresholds, inventory, invoicing]);
     const isDirty = savedSig !== null && currentSig !== savedSig;
 
     useEffect(() => {
@@ -100,11 +104,13 @@ export default function CloudConfigPage() {
             fetch('/api/cloud/tenant-config').then(r => r.ok ? r.json() : null),
             fetch('/api/cloud/erp/config/approval-thresholds').then(r => r.ok ? r.json() : null),
             fetch('/api/cloud/erp/inventory/settings').then(r => r.ok ? r.json() : null),
-        ]).then(([cfgData, threshData, invData]) => {
+            fetch('/api/cloud/erp/sales/invoice-settings').then(r => r.ok ? r.json() : null),
+        ]).then(([cfgData, threshData, invData, billData]) => {
             if (!isMounted) return;
             let initialForm = emptyForm();
             let initialThresh = emptyThresholds();
             const initialInventory = sanitizeInventorySettings(invData?.settings);
+            const initialInvoicing = resolveInvoiceSettings({ invoiceSettings: billData?.settings });
 
             if (cfgData?.tenant) {
                 const t = cfgData.tenant;
@@ -143,7 +149,8 @@ export default function CloudConfigPage() {
             setForm(initialForm);
             setThresholds(initialThresh);
             setInventory(initialInventory);
-            setSavedSig(formSignature(initialForm, initialThresh, initialInventory));
+            setInvoicing(initialInvoicing);
+            setSavedSig(formSignature(initialForm, initialThresh, initialInventory, initialInvoicing));
             setLoading(false);
         }).catch(() => {
             if (isMounted) setLoading(false);
@@ -215,7 +222,7 @@ export default function CloudConfigPage() {
         };
 
         try {
-            const [cfgRes, threshRes, invRes] = await Promise.all([
+            const [cfgRes, threshRes, invRes, billRes] = await Promise.all([
                 fetch('/api/cloud/tenant-config', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
@@ -230,6 +237,11 @@ export default function CloudConfigPage() {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ settings: inventory }),
+                }),
+                fetch('/api/cloud/erp/sales/invoice-settings', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ settings: invoicing }),
                 }),
             ]);
 
@@ -246,7 +258,12 @@ export default function CloudConfigPage() {
                 throw new Error(errData.error || 'Failed to save batch and expiry settings.');
             }
 
-            setSavedSig(formSignature(form, thresholds, inventory));
+            if (!billRes.ok) {
+                const errData = await billRes.json();
+                throw new Error(errData.error || 'Failed to save invoicing settings.');
+            }
+
+            setSavedSig(formSignature(form, thresholds, inventory, invoicing));
             toast.success('All workspace settings saved successfully!');
         } catch (err) {
             toast.error(err.message || 'Error saving workspace configuration.');
@@ -349,7 +366,7 @@ export default function CloudConfigPage() {
 
                     <div className="vcfg-navgroup">
                         <div className="vcfg-navheader">Operations</div>
-                        {SECTIONS.slice(6, 7).map(s => {
+                        {SECTIONS.slice(6, 8).map(s => {
                             const Icon = s.icon;
                             const isActive = activeSection === s.key;
                             return (
@@ -369,7 +386,7 @@ export default function CloudConfigPage() {
 
                     <div className="vcfg-navgroup">
                         <div className="vcfg-navheader">System &amp; Workspace</div>
-                        {SECTIONS.slice(7).map(s => {
+                        {SECTIONS.slice(8).map(s => {
                             const Icon = s.icon;
                             const isActive = activeSection === s.key;
                             return (
@@ -809,6 +826,120 @@ export default function CloudConfigPage() {
                     )}
 
                     {/* Batches & Expiry */}
+                    {activeSection === 'invoicing' && (
+                        <div className="vcfg-card">
+                            <h2 className="vcfg-card__title">
+                                <Receipt size={18} aria-hidden="true" />
+                                Invoicing
+                            </h2>
+                            <p className="vcfg-card__blurb">
+                                How invoices look, how they are numbered, and what happens to stock when one is issued. An invoice already issued keeps the settings it was issued with.
+                            </p>
+
+                            <div className="vcfg-sub vcfg-sub--first">Layout</div>
+                            <div className="vcfg-grid">
+                                <div className="vcfg-span">
+                                    <label className="vcfg-check">
+                                        <input type="checkbox" checked={invoicing.wholesaleLayout} onChange={e => setInvoicing(p => ({ ...p, wholesaleLayout: e.target.checked }))} />
+                                        <span>Wholesale invoice layout. Batch, expiry, MRP, manufacturer and pack columns, the buyer&apos;s drug licence, bank details and a rate-wise GST summary, on one compact page.</span>
+                                    </label>
+                                </div>
+                                <div>
+                                    <label className="vcfg-label" htmlFor="bill-paper">Paper size</label>
+                                    <select id="bill-paper" className="vcfg-input" value={invoicing.paperSize} onChange={e => setInvoicing(p => ({ ...p, paperSize: e.target.value }))}>
+                                        {Object.entries(PAPER_SIZES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                                    </select>
+                                    <p className="vcfg-hint">A5 landscape uses the wholesale layout. Each invoice can still be printed on the other size.</p>
+                                </div>
+                                <div>
+                                    <label className="vcfg-label" htmlFor="bill-type">Default bill type</label>
+                                    <select id="bill-type" className="vcfg-input" value={invoicing.defaultBillType} onChange={e => setInvoicing(p => ({ ...p, defaultBillType: e.target.value }))}>
+                                        {BILL_TYPES.map(b => <option key={b} value={b}>{b} bill</option>)}
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="vcfg-sub">Columns on a new invoice</div>
+                            <p className="vcfg-hint" style={{ marginTop: 0 }}>Each invoice can switch these on or off; an empty column is never printed.</p>
+                            <div className="vcfg-grid">
+                                <div className="vcfg-span">
+                                    <label className="vcfg-check">
+                                        <input type="checkbox" checked={invoicing.showMrp} onChange={e => setInvoicing(p => ({ ...p, showMrp: e.target.checked }))} />
+                                        <span>MRP</span>
+                                    </label>
+                                    <label className="vcfg-check">
+                                        <input type="checkbox" checked={invoicing.showFreeQty} onChange={e => setInvoicing(p => ({ ...p, showFreeQty: e.target.checked }))} />
+                                        <span>Free quantity</span>
+                                    </label>
+                                    <label className="vcfg-check">
+                                        <input type="checkbox" checked={invoicing.showLineDiscount} onChange={e => setInvoicing(p => ({ ...p, showLineDiscount: e.target.checked }))} />
+                                        <span>Discount % on each line</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div className="vcfg-sub">Numbering and totals</div>
+                            <div className="vcfg-grid">
+                                <div>
+                                    <label className="vcfg-label" htmlFor="bill-numbering">Invoice numbers</label>
+                                    <select id="bill-numbering" className="vcfg-input" value={invoicing.numbering} onChange={e => setInvoicing(p => ({ ...p, numbering: e.target.value }))}>
+                                        {Object.entries(NUMBERING_FORMATS).map(([k, v]) => <option key={k} value={k}>{v.replace('PREFIX', form.docPrefix || 'DOC')}</option>)}
+                                    </select>
+                                    <p className="vcfg-hint">By financial year, a number is taken only when the invoice is issued, so the series has no gaps.</p>
+                                </div>
+                                <div className="vcfg-span">
+                                    <label className="vcfg-check">
+                                        <input type="checkbox" checked={invoicing.roundOff} onChange={e => setInvoicing(p => ({ ...p, roundOff: e.target.checked }))} />
+                                        <span>Round the net amount to the rupee. The round off is printed and posted to its own ledger.</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div className="vcfg-sub">Stock</div>
+                            <div className="vcfg-grid">
+                                <div className="vcfg-span">
+                                    <label className="vcfg-check">
+                                        <input type="checkbox" checked={invoicing.issueStockOnInvoice} onChange={e => setInvoicing(p => ({ ...p, issueStockOnInvoice: e.target.checked }))} />
+                                        <span>Issuing an invoice takes its goods out of stock. Paid and free quantity leave the chosen batch, or earliest expiry first; an invoice that cannot be covered is not issued. Cancelling it puts the stock back.</span>
+                                    </label>
+                                    {invoicing.issueStockOnInvoice && !inventory.batchTracking && <p className="vcfg-hint">Turn on batch tracking under Batches &amp; Expiry to bill by batch.</p>}
+                                </div>
+                            </div>
+
+                            <div className="vcfg-sub">Bank details printed on invoices</div>
+                            <div className="vcfg-grid">
+                                <div>
+                                    <label className="vcfg-label" htmlFor="bank-name">Bank</label>
+                                    <input id="bank-name" className="vcfg-input" value={invoicing.bank.bankName} onChange={e => setBank('bankName', e.target.value)} placeholder="HDFC Bank" />
+                                </div>
+                                <div>
+                                    <label className="vcfg-label" htmlFor="bank-branch">Branch</label>
+                                    <input id="bank-branch" className="vcfg-input" value={invoicing.bank.branch} onChange={e => setBank('branch', e.target.value)} />
+                                </div>
+                                <div>
+                                    <label className="vcfg-label" htmlFor="bank-acno">Account number</label>
+                                    <input id="bank-acno" className="vcfg-input" value={invoicing.bank.accountNo} onChange={e => setBank('accountNo', e.target.value)} inputMode="numeric" />
+                                </div>
+                                <div>
+                                    <label className="vcfg-label" htmlFor="bank-ifsc">IFSC</label>
+                                    <input id="bank-ifsc" className="vcfg-input" value={invoicing.bank.ifsc} onChange={e => setBank('ifsc', e.target.value.toUpperCase())} maxLength={11} />
+                                </div>
+                                <div>
+                                    <label className="vcfg-label" htmlFor="bank-acname">Account name (optional)</label>
+                                    <input id="bank-acname" className="vcfg-input" value={invoicing.bank.accountName} onChange={e => setBank('accountName', e.target.value)} placeholder={form.businessName} />
+                                </div>
+                            </div>
+
+                            <div className="vcfg-sub">Footer</div>
+                            <div className="vcfg-grid">
+                                <div className="vcfg-span">
+                                    <label className="vcfg-label" htmlFor="bill-footer">Printed under the totals</label>
+                                    <textarea id="bill-footer" className="vcfg-input" rows={3} value={invoicing.footerNote} onChange={e => setInvoicing(p => ({ ...p, footerNote: e.target.value }))} placeholder="Subject to local jurisdiction. Please check batch number and expiry on delivery." />
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {activeSection === 'inventory' && (
                         <div className="vcfg-card">
                             <h2 className="vcfg-card__title">

@@ -29,7 +29,7 @@ export async function GET(req) {
         const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
         const [invoices, ledgerEntries, bankAccounts, leads, pipelineStages, stockMoves, items] = await Promise.all([
-            db.collection('tenant_documents').find({ tenantId, docType: 'Invoice', status: { $ne: 'draft' } }).toArray(),
+            db.collection('tenant_documents').find({ tenantId, docType: 'Invoice', status: { $nin: ['draft', 'cancelled'] } }).toArray(),
             db.collection('erp_ledger_entries').find({ tenantId }).toArray(),
             db.collection('erp_bank_accounts').find({ tenantId }).toArray(),
             db.collection('erp_leads').find({ tenantId }).toArray(),

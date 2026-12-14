@@ -29,6 +29,7 @@ export default function PurchasesPage() {
     const [receiveWarehouseId, setReceiveWarehouseId] = useState('');
     const [stockSettings, setStockSettings] = useState({ batchTracking: false, expiryTracking: false });
     const [catalogNames, setCatalogNames] = useState(null); // Set of lower-cased item names, or null if unreadable
+    const [catalogMrp, setCatalogMrp] = useState({}); // lower-cased item name -> usual MRP from the Items list
     const [receiptRows, setReceiptRows] = useState({}); // lineIndex -> [{ batchNo, expiry, qty }]
     const [receiving, setReceiving] = useState(false);
 
@@ -53,6 +54,7 @@ export default function PurchasesPage() {
             setWarehouses(warehousesRes.warehouses || []);
             if (settingsRes?.settings) setStockSettings(settingsRes.settings);
             setCatalogNames(itemsRes?.items ? new Set(itemsRes.items.map(i => String(i.name || '').trim().toLowerCase())) : null);
+            setCatalogMrp(Object.fromEntries((itemsRes?.items || []).filter(i => i.mrp > 0).map(i => [String(i.name || '').trim().toLowerCase(), i.mrp])));
         } catch { toast.error('Failed to load data'); }
         finally { setLoading(false); }
     }, [statusFilter]);
@@ -140,12 +142,13 @@ export default function PurchasesPage() {
         setReceivingOrder(order);
         setReceiveWarehouseId((warehouses.find(w => w.isDefault) || warehouses[0])?._id || '');
         const rows = {};
-        (order.lineItems || []).forEach((line, i) => { rows[i] = [{ batchNo: '', expiry: '', qty: line.qty }]; });
+        (order.lineItems || []).forEach((line, i) => { rows[i] = [{ batchNo: '', expiry: '', qty: line.qty, mrp: itemMrp(line) }]; });
         setReceiptRows(rows);
     }
 
     // A line is stocked only if its product matches an Items entry by name.
     // When the catalog could not be read, every line is treated as stocked.
+    const itemMrp = line => catalogMrp[String(line.product || '').trim().toLowerCase()] || '';
     const lineIsStocked = line => !catalogNames || catalogNames.has(String(line.product || '').trim().toLowerCase());
 
     function updateReceiptRow(lineIndex, rowIndex, field, value) {
@@ -155,7 +158,7 @@ export default function PurchasesPage() {
         }));
     }
     function addReceiptRow(lineIndex) {
-        setReceiptRows(prev => ({ ...prev, [lineIndex]: [...prev[lineIndex], { batchNo: '', expiry: '', qty: '' }] }));
+        setReceiptRows(prev => ({ ...prev, [lineIndex]: [...prev[lineIndex], { batchNo: '', expiry: '', qty: '', mrp: prev[lineIndex]?.[0]?.mrp || '' }] }));
     }
     function removeReceiptRow(lineIndex, rowIndex) {
         setReceiptRows(prev => ({ ...prev, [lineIndex]: prev[lineIndex].filter((_, i) => i !== rowIndex) }));
@@ -171,7 +174,7 @@ export default function PurchasesPage() {
                 const rows = (receiptRows[i] || []).filter(r => Number(r.qty) > 0);
                 if (!rows.length || rows.some(r => !r.batchNo.trim())) return toast.error(`Line ${i + 1} (${line.product}): enter the batch number.`);
                 if (stockSettings.expiryTracking && rows.some(r => !r.expiry)) return toast.error(`Line ${i + 1} (${line.product}): enter the expiry month.`);
-                receipt.push({ lineIndex: i, batches: rows.map(r => ({ batchNo: r.batchNo, expiry: r.expiry, qty: Number(r.qty) })) });
+                receipt.push({ lineIndex: i, batches: rows.map(r => ({ batchNo: r.batchNo, expiry: r.expiry, qty: Number(r.qty), mrp: Number(r.mrp) || 0 })) });
             }
             extra.receipt = receipt;
         }
@@ -470,6 +473,7 @@ export default function PurchasesPage() {
                                                     <th style={{ width: 150 }}>Batch No</th>
                                                     {stockSettings.expiryTracking && <th style={{ width: 150 }}>Expiry</th>}
                                                     <th style={{ width: 80 }}>Qty</th>
+                                                    <th style={{ width: 100 }}>MRP</th>
                                                     <th style={{ width: 70 }}></th>
                                                 </tr>
                                             </thead>
@@ -478,7 +482,7 @@ export default function PurchasesPage() {
                                                     if (!lineIsStocked(line)) {
                                                         return (
                                                             <tr key={i}>
-                                                                <td colSpan={stockSettings.expiryTracking ? 5 : 4} style={{ fontSize: 12.5, color: '#6c757d' }}>
+                                                                <td colSpan={stockSettings.expiryTracking ? 6 : 5} style={{ fontSize: 12.5, color: '#6c757d' }}>
                                                                     {line.product}: not in your Items list, so it will not be stocked.
                                                                 </td>
                                                             </tr>
@@ -529,6 +533,19 @@ export default function PurchasesPage() {
                                                                     onFocus={e => e.target.select()}
                                                                     onChange={e => updateReceiptRow(i, j, 'qty', e.target.value)}
                                                                     aria-label={`Quantity received for ${line.product}`}
+                                                                />
+                                                            </td>
+                                                            <td>
+                                                                <input
+                                                                    type="number"
+                                                                    min="0"
+                                                                    step="0.01"
+                                                                    className="erp-line-input"
+                                                                    value={r.mrp}
+                                                                    onFocus={e => e.target.select()}
+                                                                    onChange={e => updateReceiptRow(i, j, 'mrp', e.target.value)}
+                                                                    placeholder="0.00"
+                                                                    aria-label={`MRP printed on ${line.product} batch`}
                                                                 />
                                                             </td>
                                                             <td style={{ whiteSpace: 'nowrap' }}>
