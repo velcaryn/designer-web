@@ -13,6 +13,13 @@ export function dayIST(dayKey) {
     if (!dayKey) return '';
     return new Date(`${dayKey}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: TZ });
 }
+/** "15 Dec, 9:58 pm" in IST: a moment that may be on another day. */
+export function dayAndTime(at) {
+    if (!at) return '';
+    const d = new Date(at);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: TZ })}, ${timeIST(d)}`;
+}
 export function todayIST() {
     return new Date().toLocaleDateString('en-CA', { timeZone: TZ });
 }
@@ -61,6 +68,7 @@ export function visitFlags(v) {
     if (v.checkIn?.noFix) f.push(`No location at check-in: ${v.checkIn.noFixReason}`);
     if (v.checkOut?.manual) f.push('Check-out time typed in');
     if (v.checkOut?.auto) f.push('Closed automatically at end of day');
+    for (const w of v.warnings || []) f.push(`${w.event === 'check_out' ? 'At check-out' : 'At check-in'}: ${w.text}`);
     return f;
 }
 

@@ -249,6 +249,17 @@ and gets an alert at each check-out.
   by default.
 - Signing in as a rep, or opening the dashboard as one, is a full page load
   to `/cloud/field` (`window.location`), so that page's own headers apply.
+- **One phone at a time.** A field sign-in writes a new session id to
+  `tenant_users.fieldSession` and into the token; `getCloudUser` refuses a
+  field token without the account's latest id (`fieldSessionCurrent` in
+  `lib/cloud/field/fence.js`), so the phone signed in before stops at its next
+  tap. It is sent to `/cloud/login?ended=elsewhere`, which says the login was
+  used on another phone (`replacedFieldSession` gives the reason; it grants
+  nothing). The login page sends a random id the browser keeps for itself, and
+  the office gets a `field_new_device` alert when the login moves to a
+  different phone or browser, not when the same one signs back in. The board
+  shows the one device each login works on. A field token from before this
+  rule has no id and is refused once: the rep signs in again.
 
 **The phone.** `next.config.mjs` gives `/cloud/field` its own CSP with
 `manifest-src 'self'` and `Permissions-Policy: geolocation=(self),
@@ -285,6 +296,20 @@ Documents gain `createdBy`, `clientId`, `visitId` and `approval`.
 - Travel is from the previous check-out (or the day's start) to this check-in.
   Distance is straight-line km and is labelled so; road distance needs a Maps
   key.
+- **Location warnings** (`locationWarnings` in `lib/cloud/field/geo.js`). A
+  web page cannot read Android's mock-location flag or whether developer
+  options are on; only an installed app can. So each Start day, check-in,
+  check-out and End day is checked for what it gives away by itself: sent
+  from a computer (`describeDevice` in `lib/cloud/field/device.js`, from the
+  client hints or the user agent; a desktop browser's developer tools can set
+  any location), a move faster than 130 km/h over 2 km or more since the last
+  location, exactly the coordinates given at another place that day, a fix
+  within 1.5 m of the place's map pin, and a check-out (not typed in) beyond
+  the geofence. They are stored as `warnings` on the visit or the day, outside
+  `checkIn`/`checkOut`, so `publicVisit` never carries them to the phone; the
+  office's routes use `officeVisit`. They show on the board, in the visit
+  drawer, in the reports' CSV and in the check-out alert. Each is evidence to
+  weigh, not proof, and none of them stops a tap.
 - A check-in on a day never started starts it there. End day checks out of a
   visit still open. A check-in after End day opens the day again: the board
   shows the rep at the place, End day closes it once more and attendance takes

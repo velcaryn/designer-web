@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import { SignJWT } from 'jose';
 import bcrypt from 'bcryptjs';
-import { getCloudDb, getCloudUser, CLOUD_JWT_SECRET, CLOUD_COOKIE_NAME, safeCloudError } from '@/lib/cloudAuth';
+import { getCloudDb, getCloudUser, replacedFieldSession, CLOUD_JWT_SECRET, CLOUD_COOKIE_NAME, safeCloudError } from '@/lib/cloudAuth';
 import { sanitizePermissions } from '@/lib/permissions';
 import { rateLimit, rateLimitBy, LIMITS } from '@/lib/rateLimit';
 import { NOT_DELETED } from '@/lib/userLifecycle';
+import { describeDevice, sanitizeDeviceId } from '@/lib/cloud/field/device';
+import { istTime } from '@/lib/cloud/field/geo';
+import { notify } from '@/lib/cloud/notify';
 
 export const dynamic = 'force-dynamic';
 
@@ -80,6 +84,37 @@ export async function POST(req) {
         const role = user.role || 'owner';
         const permissions = role === 'custom' ? sanitizePermissions(user.permissions) : undefined;
 
+        // One phone at a time for a field rep. This sign-in gets a new session
+        // id; getCloudUser refuses any token without it, so the phone signed in
+        // before is signed out at its next tap. The office is told when the
+        // login moves to a different phone or browser (the phone keeps a random
+        // id of its own in storage and sends it here).
+        let sid = null;
+        if (role === 'field') {
+            sid = randomUUID();
+            const now = new Date();
+            const device = describeDevice(req.headers);
+            const deviceId = sanitizeDeviceId(body.deviceId);
+            const before = user.fieldSession || null;
+            await db.collection('tenant_users').updateOne(
+                { _id: user._id },
+                { $set: { fieldSession: { id: sid, at: now, device: device.label, deviceId } } }
+            );
+            if (before?.id && before.deviceId !== deviceId) {
+                const name = user.name || user.username;
+                // notify() fails open (it never throws): an alert that cannot
+                // be stored or sent must not stop the sign-in.
+                await notify(db, {
+                    tenantId: user.tenantId, audience: 'admins', kind: 'field_new_device',
+                    title: `📱 ${name} signed in on another phone`,
+                    body: `${device.label}, at ${istTime(now)}. The phone signed in before${before.device ? ` (${before.device})` : ''} is signed out.${device.computer ? ' This one is a computer, where a location can be set by hand.' : ''}`,
+                    link: '/cloud/dashboard/field',
+                    refs: { employeeId: user.employeeId ? String(user.employeeId) : null, userId: String(user._id) },
+                    actor: { employeeId: user.employeeId ? String(user.employeeId) : null, name },
+                });
+            }
+        }
+
         // Sign JWT
         const token = await new SignJWT({
             sub: user._id.toString(),
@@ -90,6 +125,7 @@ export async function POST(req) {
             role,
             employeeId: user.employeeId || null,
             ...(permissions ? { permissions } : {}),
+            ...(sid ? { sid } : {}),
         })
             .setProtectedHeader({ alg: 'HS256' })
             .setIssuedAt()
@@ -140,7 +176,11 @@ export async function DELETE() {
 export async function GET(req) {
     try {
         const user = await getCloudUser(req);
-        if (!user) return NextResponse.json({ authenticated: false }, { status: 401 });
+        if (!user) {
+            // A rep whose login was used on another phone is told so.
+            const replaced = await replacedFieldSession(req);
+            return NextResponse.json({ authenticated: false, ...(replaced ? { code: 'signed_in_elsewhere' } : {}) }, { status: 401 });
+        }
 
         const db = await getCloudDb();
         const tenant = await db.collection('tenants').findOne({ tenantId: user.tenantId });

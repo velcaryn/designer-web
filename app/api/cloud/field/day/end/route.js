@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { safeCloudError } from '@/lib/cloudAuth';
 import { getFieldUser } from '@/lib/cloud/field/auth';
-import { istDayKey, istTime, sanitizeFix } from '@/lib/cloud/field/geo';
+import { istDayKey, istTime, sanitizeFix, locationWarnings } from '@/lib/cloud/field/geo';
+import { describeDevice } from '@/lib/cloud/field/device';
 import { eventTime, minutesBetween } from '@/lib/cloud/field/metrics';
 import { formatMinutes, formatDistance, formatRupees } from '@/lib/cloud/field/constants';
 import { DAYS, VISITS, loadDay, refreshDayTotals, markAttendance } from '@/lib/cloud/field/server';
@@ -43,8 +44,11 @@ export async function POST(req) {
             });
         }
 
+        // Ended from a computer: noted for the office, never shown on the phone.
+        const warnings = locationWarnings({ kind: 'day_end', at, fix, device: describeDevice(req.headers) }).map(w => ({ ...w, event: 'day_end', at }));
         await db.collection(DAYS).updateOne({ _id: day._id }, {
             $set: { end: { at, deviceAt: body.deviceAt || null, timeSource: source, fix }, status: 'closed', updatedAt: now },
+            ...(warnings.length ? { $push: { warnings: { $each: warnings } } } : {}),
         });
         await markAttendance(db, { tenantId, employee, date, checkOut: at });
         const s = await refreshDayTotals(db, tenantId, employeeId, date);

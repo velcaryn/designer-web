@@ -18,6 +18,9 @@
  *     declared a box, or its size is ignored.
  *  5. The headers that let /cloud/field read the GPS and install to a home
  *     screen, declared after the site-wide ones so they win.
+ *  1b. Devices and location warnings: what a request says about the device,
+ *     and what a fix gives away (a computer, a jump, a repeat, on the pin,
+ *     leaving from far away). 4a: the warnings never reach the phone.
  *  6. Google Maps links: what a long link says, which hosts count, and that a
  *     short link is followed only to Google's Maps hosts (a fake fetch proves
  *     it without a network).
@@ -25,12 +28,13 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { haversineM, offsiteCheck, canPinFrom, sanitizeFix, istDayKey, istTime, isDayKey, addDays, dayKeysBetween, monthKeys, directionsLink, GEOFENCE_M } from '../lib/cloud/field/geo.js';
+import { haversineM, offsiteCheck, canPinFrom, sanitizeFix, istDayKey, istTime, isDayKey, addDays, dayKeysBetween, monthKeys, directionsLink, GEOFENCE_M, locationWarnings, fixesOfVisits, JUMP_KMH } from '../lib/cloud/field/geo.js';
+import { describeDevice, sanitizeDeviceId } from '../lib/cloud/field/device.js';
 import { eventTime, minutesBetween, travelLeg, previousEvent, daySummary, fieldReport, fullDayStreak } from '../lib/cloud/field/metrics.js';
 import { sanitizeContacts, formatMinutes, formatDistance, missingQuotePrices, unpricedQuoteMessage, repPrice, MAX_REP_PRICE, guessPlaceType, mergeLinkedPlace, sanitizeNewPlace, placeLocationFields, isSamePlace } from '../lib/cloud/field/constants.js';
 import { firstUrl, mapsLinkKind, parseMapsUrl, sanitizePin, sanitizeMapsUrl, guessArea, textBesideUrl } from '../lib/cloud/field/mapsLink.js';
 import { resolveMapsLink } from '../lib/cloud/field/mapsResolve.js';
-import { fieldSessionMayCall } from '../lib/cloud/field/fence.js';
+import { fieldSessionMayCall, fieldSessionCurrent } from '../lib/cloud/field/fence.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const failures = [];
@@ -172,6 +176,62 @@ function splitSelectors(list) {
     check(kept.name === 'City Clinic' && kept.address === 'Door 5, Main Rd' && kept.area === 'Junction' && kept.placeType === 'clinic', 'maps link: what the rep typed is overwritten by the link');
 }
 
+// ── 1b. Devices and location warnings ───────────────────────────────────────
+{
+    const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+    const cases = [
+        [{ 'user-agent': ANDROID_UA, 'sec-ch-ua-platform': '"Android"', 'sec-ch-ua-mobile': '?1', 'sec-ch-ua': '"Google Chrome";v="131", "Chromium";v="131"' }, 'Android · Chrome', false],
+        [{ 'user-agent': ANDROID_UA }, 'Android · Chrome', false],
+        [{ 'user-agent': 'Mozilla/5.0 (Linux; Android 14; SAMSUNG SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/25.0 Chrome/121.0.0.0 Mobile Safari/537.36' }, 'Android · Samsung Internet', false],
+        [{ 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1' }, 'iOS · Safari', false],
+        [{ 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'sec-ch-ua-platform': '"Windows"', 'sec-ch-ua-mobile': '?0' }, 'Windows · Chrome', true],
+        [{ 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15' }, 'macOS · Safari', true],
+        [{ 'user-agent': 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' }, 'Chrome OS · Chrome', true],
+    ];
+    for (const [h, label, computer] of cases) {
+        const d = describeDevice(h);
+        check(d.label === label && d.computer === computer, `describeDevice: expected ${label}${computer ? ', a computer' : ''}, got ${d.label}${d.computer ? ', a computer' : ''}`);
+    }
+    check(describeDevice(new Headers({ 'user-agent': ANDROID_UA })).label === 'Android · Chrome', 'describeDevice: a Headers object is not read');
+    check(describeDevice({}).label === 'Unknown device' && !describeDevice({}).computer, 'describeDevice: no headers is not an unknown, non-computer device');
+
+    const at = (hhmm) => new Date(`2026-12-15T${hhmm}:00+05:30`);
+    const pin = { lat: 8.7139, lng: 77.7567 };
+    const near = { lat: 8.71426, lng: 77.7567, accuracy: 15 }; // 40 m north of the pin
+    const codes = (ws) => ws.map(w => w.code).sort().join(',');
+    const phone = describeDevice({ 'user-agent': ANDROID_UA });
+    // An honest check-in: nothing.
+    check(codes(locationWarnings({ kind: 'check_in', at: at('10:30'), fix: near, prev: { at: at('10:00'), fix: { lat: 8.7364, lng: 77.7567, accuracy: 20 } }, pin, device: phone })) === '', 'locationWarnings: an honest check-in 2.5 km and 30 minutes on is warned about');
+    // 30 km in 5 minutes.
+    const far = { lat: 8.9837, lng: 77.7567, accuracy: 20 };
+    const jump = locationWarnings({ kind: 'check_in', at: at('10:05'), fix: near, prev: { at: at('10:00'), fix: far }, pin, device: phone });
+    check(codes(jump) === 'jump' && / km\/h\)$/.test(jump[0].text), `locationWarnings: 30 km in 5 minutes is not a jump (${JSON.stringify(jump)})`);
+    const kmh = Math.round(((haversineM(far, near) - 35) / 1000) / (5 / 60));
+    check(jump[0]?.text.includes(`(${kmh} km/h)`) && kmh > JUMP_KMH, `locationWarnings: the jump's speed is not distance less both accuracies over time (${kmh})`);
+    // The same 30 km in the same minute: a jump with no finite speed.
+    check(/in under a minute/.test(locationWarnings({ kind: 'check_in', at: at('10:00'), fix: near, prev: { at: at('10:00'), fix: far }, pin })[0]?.text || ''), 'locationWarnings: a jump in no time at all is not reported');
+    // 1.9 km in a minute is GPS noise plus a short hop, under JUMP_MIN_M after the accuracies.
+    check(codes(locationWarnings({ kind: 'check_in', at: at('10:01'), fix: near, prev: { at: at('10:00'), fix: { lat: 8.7313, lng: 77.7567, accuracy: 15 } }, pin })) === '', 'locationWarnings: a 1.9 km hop is called a jump');
+    // A computer.
+    check(codes(locationWarnings({ kind: 'day_start', at: at('09:00'), fix: near, device: describeDevice({ 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36' }) })) === 'computer', 'locationWarnings: a day started from Windows is not warned about');
+    check(codes(locationWarnings({ kind: 'check_in', at: at('09:00'), fix: null, device: describeDevice({ 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15' }) })) === 'computer', 'locationWarnings: a computer without a fix is not warned about');
+    // The exact coordinates given at another place; the same place may repeat (two visits to one hospital).
+    const visits = [{ _id: 'v1', clientId: 'c1', place: { name: 'Hospital 1' }, checkIn: { at: at('10:00'), fix: { lat: 8.72, lng: 77.74, accuracy: 10 } } }, { _id: 'v2', clientId: 'c2', place: { name: 'Clinic 1' } }];
+    const others = fixesOfVisits(visits, 'v2');
+    check(others.length === 1 && others[0].placeKey === 'c1' && others[0].name === 'Hospital 1', `fixesOfVisits: ${JSON.stringify(others)}`);
+    check(codes(locationWarnings({ kind: 'check_in', at: at('11:00'), fix: { lat: 8.72, lng: 77.74, accuracy: 10 }, others, placeKey: 'c2' })) === 'repeat', 'locationWarnings: the exact location of another place is not warned about');
+    check(codes(locationWarnings({ kind: 'check_in', at: at('11:00'), fix: { lat: 8.72, lng: 77.74, accuracy: 10 }, others, placeKey: 'c1' })) === '', 'locationWarnings: a second visit to the same place is warned about for repeating its location');
+    check(codes(locationWarnings({ kind: 'check_in', at: at('11:00'), fix: { lat: 8.720001, lng: 77.74, accuracy: 10 }, others, placeKey: 'c2' })) === '', 'locationWarnings: a location 10 cm away is called a repeat');
+    // On the pin to the metre; 40 m off is a phone.
+    check(codes(locationWarnings({ kind: 'check_in', at: at('11:00'), fix: { ...pin, accuracy: 5 }, pin })) === 'on_pin', "locationWarnings: a fix exactly on the place's pin is not warned about");
+    check(codes(locationWarnings({ kind: 'check_in', at: at('11:00'), fix: near, pin })) === '', 'locationWarnings: a fix 40 m from the pin is called on the pin');
+    // Leaving from far away, unless the time was typed in (the rep is somewhere else by then).
+    const away = { lat: 8.7229, lng: 77.7567, accuracy: 20 }; // 1 km north
+    check(codes(locationWarnings({ kind: 'check_out', at: at('11:00'), fix: away, prev: { at: at('10:30'), fix: near }, pin })) === 'left_far', 'locationWarnings: a check-out 1 km from the place is not warned about');
+    check(codes(locationWarnings({ kind: 'check_out', at: at('11:00'), fix: away, prev: { at: at('10:30'), fix: near }, pin, manual: true })) === '', 'locationWarnings: a typed-in check-out is warned about for being away from the place');
+    check(codes(locationWarnings({ kind: 'check_in', at: at('11:00'), fix: away, pin })) === '', 'locationWarnings: left_far applies to a check-in (the geofence already flags those)');
+}
+
 // ── 2. The fence ────────────────────────────────────────────────────────────
 {
     for (const p of ['/api/cloud/field/today', '/api/cloud/field/visits/abc/check-in', '/api/cloud/auth']) check(fieldSessionMayCall(p), `fence: a rep cannot reach ${p}`);
@@ -180,6 +240,15 @@ function splitSelectors(list) {
     }
     const auth = read('lib/cloudAuth.js');
     check(/payload\.role === 'field' && !fieldSessionMayCall\(requestPath\(req\)\)\) return null;/.test(auth), 'lib/cloudAuth.js: getCloudUser no longer fences field sessions');
+    // One phone at a time: only the latest sign-in's session id is good, and a token without one is refused.
+    check(fieldSessionCurrent({ sid: 'b' }, { fieldSession: { id: 'b' } }), 'one phone: the latest sign-in is refused');
+    for (const [payload, account, what] of [[{ sid: 'a' }, { fieldSession: { id: 'b' } }, 'an older sign-in'], [{}, { fieldSession: { id: 'b' } }, 'a token with no session id'], [{ sid: '' }, { fieldSession: { id: '' } }, 'an empty session id'], [{ sid: 'a' }, {}, 'an account with no sign-in on record'], [{ sid: 'a' }, null, 'no account']]) {
+        check(!fieldSessionCurrent(payload, account), `one phone: ${what} is accepted`);
+    }
+    check(/if \(payload\.role === 'field' && !fieldSessionCurrent\(payload, account\)\) return null;/.test(auth) && /projection: \{[^}]*'fieldSession\.id': 1/.test(auth), 'lib/cloudAuth.js: getCloudUser does not refuse a field session older than the latest sign-in');
+    const login = read('app/api/cloud/auth/route.js');
+    check(/if \(role === 'field'\) \{\s*sid = randomUUID\(\);/.test(login) && /\$set: \{ fieldSession: \{ id: sid,/.test(login) && /\.\.\.\(sid \? \{ sid \} : \{\}\)/.test(login), 'app/api/cloud/auth/route.js: a field sign-in does not take a new session id into the account and the token');
+    check(sanitizeDeviceId('0123456789abcdef0123456789abcdef') === '0123456789abcdef0123456789abcdef' && sanitizeDeviceId('x') === '' && sanitizeDeviceId('a b c d e f g h') === '' && sanitizeDeviceId({}) === '', 'one phone: sanitizeDeviceId lets through something that is not a plain id');
     const perms = read('lib/permissions.js');
     check(/if \(role === 'field'\) return false;/.test(perms), "lib/permissions.js: hasPermission no longer refuses every module to role 'field'");
     check(/\{ key: 'field', label: 'Field Sales' \}/.test(perms), 'lib/permissions.js: the Field Sales module is missing');
@@ -250,6 +319,22 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     check(/createDocument\(db, \{/.test(docs), 'field documents: not created through lib/cloud/invoice/create.js');
     check(/missingQuotePrices\(docType, [^\n]*\n[^\n]*status: 400[\s\S]*createDocument\(db, \{/.test(docs), 'field documents: a quote with an unpriced item is not refused before it is created');
     check(/status: docType === 'Invoice' \? 'draft' : 'sent'/.test(docs), 'field documents: an invoice from the field is not held as a draft for approval');
+}
+
+// ── 4a. The office's evidence stays with the office ─────────────────────────
+{
+    // Warnings are stored on the visit, outside checkIn and checkOut, so the
+    // phone's view of a visit cannot carry them; only officeVisit adds them.
+    const server = read('lib/cloud/field/server.js');
+    const pv = server.slice(server.indexOf('export function publicVisit'), server.indexOf('export function officeVisit')).replace(/\/\*[\s\S]*?\*\//g, '');
+    check(pv.length > 100 && !/warnings/.test(pv), 'lib/cloud/field/server.js: publicVisit sends the location warnings to the phone');
+    for (const f of routes('app/api/cloud/field')) {
+        const src = readFileSync(f, 'utf8');
+        check(!/officeVisit|\bday\.warnings\b|warnings: (day|visit|v)\./.test(src), `${relative(root, f)}: a rep route sends the office's location warnings`);
+    }
+    for (const f of ['app/api/cloud/erp/field/board/route.js', 'app/api/cloud/erp/field/visits/[id]/route.js', 'app/api/cloud/erp/field/reports/route.js']) {
+        check(/\.map\(officeVisit\)|officeVisit\(/.test(read(f)) && !/publicVisit/.test(read(f)), `${f}: the office's view of a visit is not officeVisit (the warnings are missing)`);
+    }
 }
 
 // ── 4b. The phone's GPS ─────────────────────────────────────────────────────
@@ -449,4 +534,4 @@ if (failures.length) {
     for (const f of failures.slice(0, 40)) console.error(`  - ${f}`);
     process.exit(1);
 }
-console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads and prices, open quotes, scoped styles, sized spans, field headers, Maps links and the resolver)');
+console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads and prices, one phone per login, location warnings kept from the phone, open quotes, scoped styles, sized spans, field headers, Maps links and the resolver)');

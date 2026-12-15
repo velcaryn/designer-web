@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
 import { safeCloudError } from '@/lib/cloudAuth';
 import { getFieldUser, ownVisit } from '@/lib/cloud/field/auth';
-import { istDayKey, sanitizeFix, offsiteCheck, canPinFrom, GEOFENCE_M } from '@/lib/cloud/field/geo';
+import { istDayKey, sanitizeFix, offsiteCheck, canPinFrom, GEOFENCE_M, locationWarnings, fixesOfVisits, placeKeyOf } from '@/lib/cloud/field/geo';
+import { describeDevice } from '@/lib/cloud/field/device';
 import { eventTime, travelLeg, previousEvent } from '@/lib/cloud/field/metrics';
 import { sanitizeReason } from '@/lib/cloud/field/constants';
 import { DAYS, VISITS, loadDay, startDay, refreshDayTotals, publicVisit } from '@/lib/cloud/field/server';
@@ -67,12 +68,18 @@ export async function POST(req, context) {
         // No previous event means this check-in itself started the day:
         // there is no leg to measure.
         const leg = travelLeg(prev, at, fix);
+        // What the fix itself gives away (lib/cloud/field/geo.js). Kept on the
+        // visit for the office, outside checkIn, so the phone is never sent it.
+        const device = describeDevice(req.headers);
+        const warnings = locationWarnings({ kind: 'check_in', at, fix, prev, pin, others: fixesOfVisits(loaded.visits, visit._id), placeKey: placeKeyOf(visit), device })
+            .map(w => ({ ...w, event: 'check_in', at }));
 
         const checkIn = {
             at, deviceAt: body.deviceAt || null, timeSource: source, fix,
             distanceM, offsite, offsiteReason: offsite ? offsiteReason : '',
             noFix: !fix, noFixReason: fix ? '' : noFixReason,
             travel: leg,
+            device: device.label,
         };
         const set = { status: 'in_progress', checkIn, updatedAt: now };
 
@@ -84,7 +91,7 @@ export async function POST(req, context) {
             pinned = true;
         }
 
-        const r = await db.collection(VISITS).updateOne({ _id: visit._id, status: 'planned' }, { $set: set });
+        const r = await db.collection(VISITS).updateOne({ _id: visit._id, status: 'planned' }, { $set: set, ...(warnings.length ? { $push: { warnings: { $each: warnings } } } : {}) });
         if (!r.modifiedCount) return NextResponse.json({ error: 'This visit changed. Pull to refresh.' }, { status: 409 });
 
         // A check-in after End day: the rep went on to one more place. Left

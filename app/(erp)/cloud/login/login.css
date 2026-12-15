@@ -306,6 +306,21 @@
 .vcl-pw-toggle:hover { color: var(--ink); }
 .vcl-pw-toggle:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--violet-soft); }
 
+/* Why the phone was signed out: information, not an error. */
+.vcl-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    background: color-mix(in srgb, var(--violet) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--violet-soft) 45%, transparent);
+    color: var(--ink);
+    padding: 11px 13px;
+    border-radius: var(--r-control);
+    font-size: 13px;
+    line-height: 1.4;
+}
+.vcl-notice svg { flex: none; margin-top: 2px; color: var(--violet-soft); }
+
 .vcl-error {
     display: flex;
     align-items: center;

@@ -1,8 +1,8 @@
 'use client';
 /**
  * The field app's fetch: JSON in and out, never throws. A 401 means the
- * session ended (signed out elsewhere, or the login was switched off), so it
- * goes back to the sign-in page with a full load.
+ * session ended (the login was used on another phone, or switched off), so it
+ * goes back to the sign-in page with a full load, saying which when it knows.
  */
 export async function api(path, { method = 'GET', body } = {}) {
     try {
@@ -13,7 +13,7 @@ export async function api(path, { method = 'GET', body } = {}) {
             cache: 'no-store',
         });
         const data = await res.json().catch(() => ({}));
-        if (res.status === 401) window.location.replace('/cloud/login');
+        if (res.status === 401) window.location.replace(data?.code === 'signed_in_elsewhere' ? '/cloud/login?ended=elsewhere' : '/cloud/login');
         return { ok: res.ok, status: res.status, data, offline: false };
     } catch {
         return { ok: false, status: 0, data: { error: 'No signal. Check your connection and try again.' }, offline: true };

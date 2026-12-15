@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { RefreshCw } from 'lucide-react';
 import { formatMinutes, formatDistance, formatRupees, outcomeLabel, placeTypeOf } from '@/lib/cloud/field/constants';
-import { Meter, RepState, timeIST, todayIST, visitFlags, legText } from '@/components/cloud-app/field/fieldUi';
+import { Meter, RepState, timeIST, dayAndTime, todayIST, visitFlags, legText } from '@/components/cloud-app/field/fieldUi';
 import VisitDrawer from '@/components/cloud-app/field/VisitDrawer';
 import '@/components/cloud-app/field/fieldOffice.css';
 
@@ -67,6 +67,7 @@ export default function FieldBoard() {
                             <div>
                                 <h2 className="vfo-rep__name">{rep.name}</h2>
                                 <span className="vfo-rep__role">{rep.designation || 'Field sales'}{rep.loginActive ? '' : ' · login switched off'}</span>
+                                {rep.device && <span className="vfo-rep__device" title="A login works on one phone at a time">{/^(Windows|macOS|Linux|Chrome OS)\b/.test(rep.device) ? '💻' : '📱'} {rep.device}{rep.signedInAt ? ` since ${dayAndTime(rep.signedInAt)}` : ''}</span>}
                             </div>
                             <RepState state={state} />
                         </div>
@@ -79,6 +80,11 @@ export default function FieldBoard() {
                             {s.ordersCount > 0 && <span>Quotes and invoices <strong>{formatRupees(s.ordersValue)}</strong></span>}
                             {s.offsite > 0 && <span className="vfo-flag">⚠ {s.offsite} off-site check-in{s.offsite === 1 ? '' : 's'}</span>}
                             {day?.reopened?.length > 0 && <span className="vfo-flag">↺ Went on after ending the day at {day.reopened.map(x => timeIST(x.endedAt)).join(', ')}</span>}
+                            {(() => {
+                                const n = visits.reduce((c, v) => c + (v.warnings?.length || 0), 0) + (day?.warnings?.length || 0);
+                                return n > 0 && <span className="vfo-flag" title="Signs that a location was not where the phone was. See each visit below.">⚠ {n} location warning{n === 1 ? '' : 's'}</span>;
+                            })()}
+                            {(day?.warnings || []).map(w => <span key={`${w.event}-${w.code}`} className="vfo-flag">⚠ {w.event === 'day_end' ? 'End day' : 'Start day'}: {w.text}</span>)}
                         </div>
                         {visits.length === 0 ? <p className="vfo-muted">No visits planned for this day.</p> : (
                             <ol className="vfo-timeline">

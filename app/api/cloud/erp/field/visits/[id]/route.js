@@ -3,7 +3,7 @@ import { ObjectId } from 'mongodb';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { permissionDenied } from '@/lib/permissions';
 import { mapsLink } from '@/lib/cloud/field/geo';
-import { VISITS, publicVisit } from '@/lib/cloud/field/server';
+import { VISITS, officeVisit } from '@/lib/cloud/field/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +24,7 @@ export async function GET(req, context) {
             ? await db.collection('tenant_documents').find({ _id: { $in: docIds }, tenantId: user.tenantId }, { projection: { docType: 1, docNumber: 1, status: 1, approval: 1, grandTotal: 1 } }).toArray()
             : [];
         return NextResponse.json({
-            visit: publicVisit(v),
+            visit: officeVisit(v),
             maps: { checkIn: mapsLink(v.checkIn?.fix), checkOut: mapsLink(v.checkOut?.fix), pin: mapsLink(v.place?.pin) },
             photos: (v.photos || []).map(p => `/api/cloud/erp/field/media/${p}`),
             documents: docs.map(d => ({ _id: String(d._id), docType: d.docType, docNumber: d.docNumber || null, status: d.status, approval: d.approval?.status || null, grandTotal: d.grandTotal })),

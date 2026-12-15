@@ -3,7 +3,7 @@ import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { permissionDenied } from '@/lib/permissions';
 import { isDayKey, istDayKey } from '@/lib/cloud/field/geo';
 import { daySummary, previousEvent } from '@/lib/cloud/field/metrics';
-import { DAYS, VISITS, publicVisit } from '@/lib/cloud/field/server';
+import { DAYS, VISITS, officeVisit } from '@/lib/cloud/field/server';
 import { fieldReps } from '@/lib/cloud/field/admin';
 
 export const dynamic = 'force-dynamic';
@@ -43,10 +43,10 @@ export async function GET(req) {
             const vs = visits.filter(v => v.employeeId === rep.employeeId);
             return {
                 rep,
-                day: day ? { start: day.start || null, end: day.end || null, reopened: Array.isArray(day.reopened) ? day.reopened : [] } : null,
+                day: day ? { start: day.start || null, end: day.end || null, reopened: Array.isArray(day.reopened) ? day.reopened : [], warnings: Array.isArray(day.warnings) ? day.warnings : [] } : null,
                 state: stateOf(day, vs),
                 summary: daySummary(day, vs, day?.end?.at ? new Date(day.end.at) : now),
-                visits: vs.map(publicVisit),
+                visits: vs.map(officeVisit),
             };
         });
         return NextResponse.json({ date, today: istDayKey(), board });

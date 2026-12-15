@@ -41,6 +41,8 @@ export default function FieldShell({ children }) {
         (async () => {
             const session = await api('/api/cloud/auth');
             if (!alive) return;
+            // A 401 has already gone to the sign-in page, with its reason (api.js).
+            if (session.status === 401) return;
             if (!session.ok || !session.data?.authenticated) { window.location.replace('/cloud/login'); return; }
             if (session.data.user?.role !== 'field') { window.location.replace('/cloud/dashboard'); return; }
             const me = await api('/api/cloud/field/me');

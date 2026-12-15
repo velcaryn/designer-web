@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { safeCloudError } from '@/lib/cloudAuth';
 import { getFieldUser } from '@/lib/cloud/field/auth';
-import { istDayKey, istTime, sanitizeFix } from '@/lib/cloud/field/geo';
+import { istDayKey, istTime, sanitizeFix, locationWarnings } from '@/lib/cloud/field/geo';
+import { describeDevice } from '@/lib/cloud/field/device';
 import { eventTime } from '@/lib/cloud/field/metrics';
-import { loadDay, startDay } from '@/lib/cloud/field/server';
+import { DAYS, loadDay, startDay } from '@/lib/cloud/field/server';
 import { notify } from '@/lib/cloud/notify';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,9 @@ export async function POST(req) {
 
         const { day, created } = await startDay(db, { tenantId: user.tenantId, employee, date, at, timeSource: source, deviceAt: body.deviceAt || null, fix });
         if (created) {
+            // Started from a computer: noted for the office, never shown on the phone.
+            const warnings = locationWarnings({ kind: 'day_start', at, fix, device: describeDevice(req.headers) }).map(w => ({ ...w, event: 'day_start', at }));
+            if (warnings.length) await db.collection(DAYS).updateOne({ _id: day._id }, { $push: { warnings: { $each: warnings } } });
             const { visits } = await loadDay(db, user.tenantId, employeeId, date);
             const planned = visits.filter(v => v.planned !== false).length;
             await notify(db, {

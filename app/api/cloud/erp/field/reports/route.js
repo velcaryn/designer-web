@@ -3,7 +3,7 @@ import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { permissionDenied } from '@/lib/permissions';
 import { isDayKey, istDayKey, addDays } from '@/lib/cloud/field/geo';
 import { fieldReport } from '@/lib/cloud/field/metrics';
-import { DAYS, VISITS, publicVisit } from '@/lib/cloud/field/server';
+import { DAYS, VISITS, officeVisit } from '@/lib/cloud/field/server';
 import { fieldReps } from '@/lib/cloud/field/admin';
 
 export const dynamic = 'force-dynamic';
@@ -38,7 +38,7 @@ export async function GET(req) {
             db.collection(DAYS).find(filter).toArray(),
         ]);
         const report = fieldReport({ visits, days, employees: reps.map(r => ({ _id: r.employeeId, name: r.name })) });
-        return NextResponse.json({ from, to, reps, ...report, visits: visits.slice(0, 1000).map(publicVisit) });
+        return NextResponse.json({ from, to, reps, ...report, visits: visits.slice(0, 1000).map(officeVisit) });
     } catch (err) {
         return NextResponse.json({ error: safeCloudError(err, 'GET /api/cloud/erp/field/reports') }, { status: 500 });
     }

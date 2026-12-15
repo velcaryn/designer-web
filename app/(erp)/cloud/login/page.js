@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { User, Lock, Eye, EyeOff, AlertTriangle, ArrowRight, ShieldCheck } from 'lucide-react';
@@ -19,14 +19,48 @@ import './login.css';
 
 const ROTATE_MS = 3500;
 
+/**
+ * A random id this browser keeps for itself, sent with the sign-in. A field
+ * rep's login works on one phone at a time; the id lets the office be told
+ * when it moves to a different phone, and not when the same one signs back in.
+ * getRandomValues, not randomUUID: the phone may open the app over plain http
+ * on the office network, where randomUUID does not exist.
+ */
+const DEVICE_KEY = 'vbf-device-id';
+const SIGNED_IN_ELSEWHERE = 'You were signed out because your login was used on another phone. If that was not you, tell your office now.';
+function deviceId() {
+    try {
+        let id = window.localStorage.getItem(DEVICE_KEY);
+        if (!id) {
+            id = Array.from(window.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+            window.localStorage.setItem(DEVICE_KEY, id);
+        }
+        return id;
+    } catch {
+        return '';
+    }
+}
+
 export default function CloudLoginPage() {
     const router = useRouter();
     const [form, setForm] = useState({ username: '', password: '' });
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const noticeRef = useRef(null);
     const [showPassword, setShowPassword] = useState(false);
     const [checkingSession, setCheckingSession] = useState(true);
     const [feature, setFeature] = useState(0);
+
+    useEffect(() => {
+        // Sent here by the field app when its login was used on another phone.
+        if (new URLSearchParams(window.location.search).get('ended') === 'elsewhere') setNotice(SIGNED_IN_ELSEWHERE);
+    }, []);
+
+    // On a phone the form sits below the showcase: bring the reason into view.
+    useEffect(() => {
+        if (notice) noticeRef.current?.scrollIntoView({ block: 'center' });
+    }, [notice, checkingSession]);
 
     useEffect(() => {
         let active = true;
@@ -45,6 +79,7 @@ export default function CloudLoginPage() {
                     if (d.user?.role === 'field') window.location.replace('/cloud/field');
                     else router.replace('/cloud/dashboard');
                 } else {
+                    if (d?.code === 'signed_in_elsewhere') setNotice(SIGNED_IN_ELSEWHERE);
                     setCheckingSession(false);
                 }
             })
@@ -94,7 +129,7 @@ export default function CloudLoginPage() {
             const res = await fetch('/api/cloud/auth', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(form),
+                body: JSON.stringify({ ...form, deviceId: deviceId() }),
             });
             const data = await res.json();
             if (!res.ok) {
@@ -234,6 +269,13 @@ export default function CloudLoginPage() {
                                         </button>
                                     </div>
                                 </div>
+
+                                {notice && !error && (
+                                    <div className="vcl-notice" role="status" ref={noticeRef}>
+                                        <ShieldCheck size={15} aria-hidden="true" />
+                                        <span>{notice}</span>
+                                    </div>
+                                )}
 
                                 {error && (
                                     <div className="vcl-error" role="alert">

@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server';
+import { ObjectId } from 'mongodb';
 import { safeCloudError } from '@/lib/cloudAuth';
 import { getFieldUser, ownVisit } from '@/lib/cloud/field/auth';
-import { istDayKey, isDayKey, sanitizeFix } from '@/lib/cloud/field/geo';
+import { istDayKey, isDayKey, sanitizeFix, locationWarnings, fixesOfVisits, placeKeyOf } from '@/lib/cloud/field/geo';
+import { describeDevice } from '@/lib/cloud/field/device';
 import { eventTime, minutesBetween } from '@/lib/cloud/field/metrics';
 import { sanitizeContacts, sanitizeNotes, OUTCOME_KEYS, outcomeLabel, formatMinutes, formatDistance, formatRupees } from '@/lib/cloud/field/constants';
-import { VISITS, refreshDayTotals, publicVisit, rememberContacts } from '@/lib/cloud/field/server';
+import { VISITS, loadDay, refreshDayTotals, publicVisit, rememberContacts } from '@/lib/cloud/field/server';
 import { notify } from '@/lib/cloud/notify';
 
 export const dynamic = 'force-dynamic';
@@ -54,6 +56,20 @@ export async function POST(req, context) {
             ({ at, source } = eventTime(body.deviceAt, now, checkInAt));
         }
 
+        // What the fix itself gives away, against the check-in and the
+        // place's pin. Kept on the visit for the office; the phone is not sent it.
+        const fix = sanitizeFix(body.fix);
+        const device = describeDevice(req.headers);
+        const client = visit.clientId && ObjectId.isValid(String(visit.clientId))
+            ? await db.collection('tenant_clients').findOne({ _id: new ObjectId(String(visit.clientId)), tenantId }, { projection: { geo: 1 } })
+            : null;
+        const pin = client?.geo && Number.isFinite(client.geo.lat) ? client.geo : null;
+        const { visits: dayVisits } = await loadDay(db, tenantId, employeeId, visit.date);
+        const warnings = locationWarnings({
+            kind: 'check_out', at, fix, prev: { at: visit.checkIn?.at, fix: visit.checkIn?.fix || null }, pin,
+            others: fixesOfVisits(dayVisits, visit._id), placeKey: placeKeyOf(visit), device, manual,
+        }).map(w => ({ ...w, event: 'check_out', at }));
+
         const contacts = body.contacts !== undefined ? sanitizeContacts(body.contacts) : (visit.contacts || []);
         const set = {
             status: 'completed',
@@ -61,11 +77,11 @@ export async function POST(req, context) {
             notes: body.notes !== undefined ? sanitizeNotes(body.notes) : (visit.notes || ''),
             contacts,
             nextFollowUp: body.nextFollowUp !== undefined ? (isDayKey(body.nextFollowUp) ? body.nextFollowUp : null) : (visit.nextFollowUp || null),
-            checkOut: { at, deviceAt: body.deviceAt || null, timeSource: source, fix: sanitizeFix(body.fix), manual },
+            checkOut: { at, deviceAt: body.deviceAt || null, timeSource: source, fix, manual, device: device.label },
             onSiteMin: minutesBetween(checkInAt, at),
             updatedAt: now,
         };
-        const r = await db.collection(VISITS).updateOne({ _id: visit._id, status: 'in_progress' }, { $set: set });
+        const r = await db.collection(VISITS).updateOne({ _id: visit._id, status: 'in_progress' }, { $set: set, ...(warnings.length ? { $push: { warnings: { $each: warnings } } } : {}) });
         if (!r.modifiedCount) return NextResponse.json({ error: 'This visit changed. Pull to refresh.' }, { status: 409 });
 
         await rememberContacts(db, tenantId, visit.clientId, contacts, employee.name);
@@ -83,6 +99,7 @@ export async function POST(req, context) {
         if (visit.checkIn?.offsite) flags.push(`⚠ Checked in ${formatDistance((visit.checkIn.distanceM || 0) / 1000)} from the pin: "${visit.checkIn.offsiteReason}"`);
         if (visit.checkIn?.noFix) flags.push(`⚠ Checked in without location: "${visit.checkIn.noFixReason}"`);
         if (manual) flags.push('⚠ Check-out time typed in');
+        for (const w of [...(visit.warnings || []), ...warnings]) flags.push(`⚠ ${w.text}`);
         const met = contacts.length ? `Met ${contacts.map(c => c.designation ? `${c.name} (${c.designation})` : c.name).join(', ')}.` : '';
 
         await notify(db, {
