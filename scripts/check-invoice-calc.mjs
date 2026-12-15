@@ -24,7 +24,7 @@ import { buildWholesaleHTML } from '../lib/templateEngine/wholesale.js';
 import { unitFactor, toBaseQty, fromBaseQty, perLineUnit, perBaseUnit, describeStock, sanitizePack } from '../lib/cloud/inventory/units.js';
 import { upiPayUri, qrSvg } from '../lib/pdfUtils.js';
 import { sanitizeMultiline, sanitizeUpiId, PAPER_SIZES } from '../lib/cloud/invoice/settings.js';
-import { postalAddressText } from '../lib/cloud/address.js';
+import { postalAddressText, sellerInfoOf } from '../lib/cloud/address.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const failures = [];
@@ -184,6 +184,14 @@ const paise = (n) => Math.round(n * 100);
     check(postalAddressText(null) === '' && postalAddressText({}) === '', 'no address prints nothing, not " ,  - "');
     const twoLine = buildWholesaleHTML({ ...doc, sellerInfo: { ...doc.sellerInfo, address: addr } });
     check(twoLine.includes('Kuruguthurai Road<br/>Opp. Arunagiri Theatre'), 'the wholesale layout breaks the address where it is stored');
+    // The server stores the same two lines. sellerInfoOf once built its own
+    // one-line address and dropped line 2, so every server-made invoice lost
+    // the landmark while the form preview showed it.
+    const seller = sellerInfoOf({ businessName: 'Velcaryn LLP', contact: { phone: '9944788655', address: { line1: '1st Floor, MAK Plaza, Door No. 2/11, Kuruguthurai Road', line2: 'Opp. Arunagiri Theatre', city: 'Tirunelveli', state: 'Tamil Nadu', pin: '627006' } } });
+    check(seller.address === addr && seller.state === 'Tamil Nadu' && seller.name === 'Velcaryn LLP', 'the seller block a server-made invoice stores keeps line 2 and the line break', seller.address);
+    check(sellerInfoOf({}).address === '' && sellerInfoOf(null).name === '', 'a company with no address stores none');
+    const issueSrc = readFileSync(new URL('../lib/cloud/invoice/issue.js', import.meta.url), 'utf8');
+    check(!/function sellerInfoOf/.test(issueSrc) && /export \{ sellerInfoOf \}/.test(issueSrc), 'issue.js re-exports sellerInfoOf from lib/cloud/address.js instead of building its own address');
     check(PAPER_SIZES.A5L.fits >= 3 && PAPER_SIZES.A4.fits > PAPER_SIZES.A5L.fits, 'paper sizes say how many lines fit a page');
 }
 
