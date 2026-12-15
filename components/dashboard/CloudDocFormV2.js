@@ -175,6 +175,11 @@ export default function CloudDocFormV2() {
     const [placeOfSupply, setPlaceOfSupply] = useState('');
     const [assignedOnIssue, setAssignedOnIssue] = useState(false);
     const [lockedDoc, setLockedDoc] = useState(null); // an issued invoice opened for editing
+    // An invoice numbered by financial year takes its number when it is issued,
+    // so a saved draft has none. New documents learn this from the next-number
+    // call; an opened draft from the settings. Without the second half a draft
+    // could never be issued: the number was required but its box is read-only.
+    const numberOnIssue = assignedOnIssue || (!!editId && docType === 'Invoice' && invCfg?.numbering === 'fy');
     const [paperSaving, setPaperSaving] = useState(false);
 
     useEffect(() => {
@@ -545,7 +550,7 @@ export default function CloudDocFormV2() {
     async function handleSave(status) {
         if (!customer.name.trim()) { toast.error('Please enter customer name.'); return; }
         if (lineItems.some(i => !i.product.trim())) { toast.error('Please specify a product name for all rows.'); return; }
-        if (!assignedOnIssue && !docNumber.trim()) { toast.error('Please enter document number.'); return; }
+        if (!numberOnIssue && !docNumber.trim()) { toast.error('Please enter document number.'); return; }
         if (lockedDoc) { toast.error('This invoice has been issued. Cancel it or issue a credit note to change it.'); return; }
         if (status === 'sent' && docType === 'Invoice' && stockLinked && !warehouseId) { toast.error('Choose the warehouse this invoice is issued from.'); return; }
 
@@ -668,9 +673,9 @@ export default function CloudDocFormV2() {
                             value={assignedOnIssue && !editId ? `${docNumber} (on issue)` : docNumber} 
                             onChange={e => setDocNumber(e.target.value)} 
                             style={inputStyle} 
-                            placeholder="e.g. prefix-INV-0001"
-                            readOnly={assignedOnIssue || (!!editId && docType === 'Invoice' && invCfg?.numbering === 'fy')}
-                            title={assignedOnIssue ? 'Numbered by financial year: the number is taken when the invoice is issued, so the series has no gaps.' : undefined}
+                            placeholder={numberOnIssue ? 'Given when issued' : 'e.g. prefix-INV-0001'}
+                            readOnly={numberOnIssue}
+                            title={numberOnIssue ? 'Numbered by financial year: the number is taken when the invoice is issued, so the series has no gaps.' : undefined}
                         />
                     </Field>
                     <Field label="Currency">

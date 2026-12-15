@@ -247,6 +247,13 @@ const paise = (n) => Math.round(n * 100);
             failures.push(`${relative(root, f)} selects invoices with status $ne 'draft', which counts cancelled invoices; use $nin: ['draft', 'cancelled']`);
         }
     }
+
+    // A draft invoice numbered by financial year has no number until it is
+    // issued, and its number box is read-only. If the form demands a number
+    // for it, a saved draft can never be issued (this shipped once).
+    const form = readFileSync(join(root, 'components/dashboard/CloudDocFormV2.js'), 'utf8');
+    check(/const numberOnIssue = assignedOnIssue \|\| \(!!editId && docType === 'Invoice' && invCfg\?\.numbering === 'fy'\);/.test(form), 'CloudDocFormV2: an opened FY draft invoice is not treated as numbered on issue');
+    check(/if \(!numberOnIssue && !docNumber\.trim\(\)\)/.test(form) && !/if \(!assignedOnIssue && !docNumber\.trim\(\)\)/.test(form), 'CloudDocFormV2: saving asks for a number an FY draft cannot have, so it can never be issued');
 }
 
 if (failures.length) {
