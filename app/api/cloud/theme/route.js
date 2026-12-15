@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isAdminRole } from '@/lib/permissions';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { isValidTheme, DEFAULT_THEME } from '@/lib/themes';
 
@@ -28,7 +29,7 @@ export async function PUT(req) {
     try {
         const user = await getCloudUser(req);
         if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        if (user.role === 'custom') return NextResponse.json({ error: 'Only an Admin can change the workspace theme.' }, { status: 403 });
+        if (!isAdminRole(user)) return NextResponse.json({ error: 'Only an Admin can change the workspace theme.' }, { status: 403 });
 
         const body = await req.json();
         if (!isValidTheme(body.theme)) return NextResponse.json({ error: 'Invalid theme.' }, { status: 400 });

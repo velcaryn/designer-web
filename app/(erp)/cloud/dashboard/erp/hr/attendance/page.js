@@ -11,8 +11,10 @@ const STATUS_OPTIONS = [
     { v: 'absent', l: 'Absent', color: '#991b1b', bg: '#fee2e2' },
 ];
 
+// Today on the browser's own calendar (IST for this business), not UTC: from
+// midnight to 05:30 IST the UTC date is still yesterday's.
 function todayStr() {
-    return new Date().toISOString().slice(0, 10);
+    return new Date().toLocaleDateString('en-CA');
 }
 
 export default function AttendancePage() {
@@ -97,6 +99,11 @@ export default function AttendancePage() {
                                 <div className="erp-att-name">
                                     <div style={{ fontWeight: 700, color: 'var(--secondary-color)' }}>{emp.name}</div>
                                     <div style={{ fontSize: 12, color: '#6c757d' }}>{emp.designation || '-'}</div>
+                                    {rec?.source === 'field' && (
+                                        <div title="Marked by the field app when the rep started the day" style={{ marginTop: 4, display: 'inline-flex', gap: 4, alignItems: 'center', padding: '2px 8px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: 'var(--status-info-bg)', color: 'var(--status-info-fg)', border: '1px solid var(--status-info-border)' }}>
+                                            📱 Field app {rec.checkIn || ''}{rec.checkOut ? ` to ${rec.checkOut}` : ''}
+                                        </div>
+                                    )}
                                 </div>
                                 <div className="erp-att-actions">
                                     {STATUS_OPTIONS.map(opt => {

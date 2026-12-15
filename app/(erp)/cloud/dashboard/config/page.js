@@ -10,11 +10,12 @@ import {
     Building2, MapPin, Palette, FileText,
     ShieldCheck, Sparkles, Users, Upload, Trash2,
     Check, ArrowRight, ExternalLink, KeyRound, Lock,
-    FileCheck2, ShieldAlert, PackageCheck, Plug, Receipt
+    FileCheck2, ShieldAlert, PackageCheck, Plug, Receipt, Bell
 } from 'lucide-react';
 import { INVENTORY_DEFAULTS, sanitizeInventorySettings } from '@/lib/cloud/inventory/batches';
 import { INVOICE_DEFAULTS, PAPER_SIZES, NUMBERING_FORMATS, BILL_TYPES, resolveInvoiceSettings } from '@/lib/cloud/invoice/settings';
 import IntegrationKeys from '@/components/cloud-app/config/IntegrationKeys';
+import FieldAlerts from '@/components/cloud-app/config/FieldAlerts';
 import { contact } from '@/config/site';
 
 const INDIAN_STATES = [
@@ -48,6 +49,7 @@ const SECTIONS = [
     { key: 'appearance', label: 'Appearance', icon: Sparkles, blurb: 'Workspace color theme and navigation icon pack preferences.' },
     { key: 'security', label: 'Logins & Security', icon: Users, blurb: 'Account credentials and workspace authentication management.' },
     { key: 'integrations', label: 'Integrations', icon: Plug, blurb: 'Keys for other systems that post into these books, such as Velcaryn Connect.' },
+    { key: 'alerts', label: 'Alerts', icon: Bell, blurb: 'Field sales alerts on Telegram and as browser popups.' },
 ];
 
 const emptyForm = () => ({
@@ -1079,6 +1081,17 @@ export default function CloudConfigPage() {
                                 Integrations
                             </h2>
                             <IntegrationKeys />
+                        </div>
+                    )}
+
+                    {/* Alerts: field sales, to Telegram and browser popups */}
+                    {activeSection === 'alerts' && (
+                        <div className="vcfg-card">
+                            <h2 className="vcfg-card__title">
+                                <Bell size={18} aria-hidden="true" />
+                                Alerts
+                            </h2>
+                            <FieldAlerts />
                         </div>
                     )}
 

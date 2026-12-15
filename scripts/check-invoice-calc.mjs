@@ -224,18 +224,26 @@ const paise = (n) => Math.round(n * 100);
         }
     };
     walk(join(root, 'app'));
+    walk(join(root, 'lib'));
     // Credit and debit notes are tenant_documents too, but are not invoices.
     const exempt = new Set(['app/api/cloud/erp/accounting/credit-notes/route.js']);
     let writers = 0;
     for (const f of files) {
         const rel = relative(root, f);
         const src = readFileSync(f, 'utf8');
+        // Routes that make a document through the shared create path
+        // (lib/cloud/invoice/create.js: the dashboard and the field app).
+        if (/\bcreateDocument\(/.test(src) && !rel.startsWith('lib/cloud/invoice/')) {
+            writers++;
+            check(/lib\/cloud\/invoice\/create/.test(src), `${rel} calls createDocument without importing it from lib/cloud/invoice/create.js`);
+        }
         if (!/collection\(['"]tenant_documents['"]\)\s*\.(insertOne|insertMany)/.test(src)) continue;
         if (exempt.has(rel)) continue;
         writers++;
-        check(/lib\/cloud\/invoice\/issue/.test(src), `${rel} writes documents without lib/cloud/invoice/issue.js - its totals would not be recomputed`);
+        const pricesThroughIssue = /lib\/cloud\/invoice\/issue/.test(src) || (rel.startsWith('lib/cloud/invoice/') && /from '\.\/issue'/.test(src));
+        check(pricesThroughIssue, `${rel} writes documents without lib/cloud/invoice/issue.js - its totals would not be recomputed`);
     }
-    check(writers >= 3, `expected at least 3 invoice writers, found ${writers}`);
+    check(writers >= 4, `expected at least 4 invoice writers (create path, its two routes' callers, orders, recurring), found ${writers}`);
 
     // A cancelled invoice has its stock returned and its voucher reversed, so a
     // report that selects invoices as "anything but a draft" would count sales,

@@ -40,7 +40,10 @@ export default function CloudLoginPage() {
                 if (!active) return;
                 clearTimeout(timer);
                 if (d?.authenticated) {
-                    router.replace('/cloud/dashboard');
+                    // A field rep goes to the phone app with a full page load:
+                    // its location permission comes with that page's headers.
+                    if (d.user?.role === 'field') window.location.replace('/cloud/field');
+                    else router.replace('/cloud/dashboard');
                 } else {
                     setCheckingSession(false);
                 }
@@ -96,6 +99,10 @@ export default function CloudLoginPage() {
             const data = await res.json();
             if (!res.ok) {
                 setError(data.error || 'Invalid username or password.');
+            } else if (data.user?.role === 'field') {
+                // Full page load, not router.push: see next.config.mjs FIELD_HEADERS.
+                // replace, so Back from the app does not return to this form.
+                window.location.replace('/cloud/field');
             } else {
                 router.push('/cloud/dashboard');
             }

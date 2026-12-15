@@ -1,0 +1,141 @@
+'use client';
+/**
+ * The field app's frame: checks the session (a rep only; anyone else goes
+ * to the dashboard), loads who the rep is, holds the bottom tabs, and sends
+ * any taps that were kept on the phone while there was no signal.
+ */
+import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { Toaster, toast } from 'react-hot-toast';
+import { House, ReceiptText, UserRound } from 'lucide-react';
+import { api } from './api';
+import { flushQueue, queueServerSnapshot, queueSnapshot, subscribeQueue } from './queue';
+import { isLocalhost } from './location';
+import SimulateLocation from './SimulateLocation';
+import './field.css';
+
+const FieldContext = createContext(null);
+export function useField() { return useContext(FieldContext); }
+
+const TABS = [
+    { href: '/cloud/field', label: 'Today', icon: House, exact: true },
+    { href: '/cloud/field/sell', label: 'Sell', icon: ReceiptText },
+    { href: '/cloud/field/me', label: 'Me', icon: UserRound },
+];
+
+const NOTICE_KEY = 'vbf_location_notice_v1';
+
+export default function FieldShell({ children }) {
+    const pathname = usePathname();
+    const [state, setState] = useState({ status: 'loading', me: null, error: '' });
+    const [refreshKey, setRefreshKey] = useState(0);
+    const pending = useSyncExternalStore(subscribeQueue, queueSnapshot, queueServerSnapshot);
+    const [notice, setNotice] = useState(false);
+    const [local, setLocal] = useState(false);
+
+    const refresh = useCallback(() => setRefreshKey(k => k + 1), []);
+
+    useEffect(() => {
+        let alive = true;
+        (async () => {
+            const session = await api('/api/cloud/auth');
+            if (!alive) return;
+            if (!session.ok || !session.data?.authenticated) { window.location.replace('/cloud/login'); return; }
+            if (session.data.user?.role !== 'field') { window.location.replace('/cloud/dashboard'); return; }
+            const me = await api('/api/cloud/field/me');
+            if (!alive) return;
+            if (!me.ok) { setState({ status: 'error', me: null, error: me.data?.error || 'The field app could not start.' }); return; }
+            if (me.data.theme) document.documentElement.dataset.theme = me.data.theme;
+            setState({ status: 'ready', me: me.data, error: '' });
+            setNotice(window.localStorage.getItem(NOTICE_KEY) !== '1');
+            setLocal(isLocalhost());
+        })();
+        return () => { alive = false; delete document.documentElement.dataset.theme; };
+    }, []);
+
+    // Taps kept while offline: send them when the signal is back.
+    useEffect(() => {
+        if (state.status !== 'ready') return undefined;
+        const flush = async () => {
+            const done = await flushQueue();
+            if (!done.length) return;
+            for (const { item, result } of done) {
+                if (result.ok) toast.success(`${item.label}: sent.`);
+                else toast.error(`${item.label}: ${result.data?.error || 'not accepted'}. Please do it again.`, { duration: 7000 });
+            }
+            refresh();
+        };
+        flush();
+        const t = setInterval(flush, 20000);
+        window.addEventListener('online', flush);
+        return () => { clearInterval(t); window.removeEventListener('online', flush); };
+    }, [state.status, refresh]);
+
+    async function signOut() {
+        await fetch('/api/cloud/auth', { method: 'DELETE' }).catch(() => {});
+        window.location.replace('/cloud/login');
+    }
+
+    if (state.status === 'loading') {
+        return <div className="vbf vbf-boot" aria-busy="true"><div className="vbf-boot__mark" aria-hidden="true" /><p>Opening your day…</p></div>;
+    }
+    if (state.status === 'error') {
+        return (
+            <div className="vbf vbf-boot">
+                <p className="vbf-boot__error" role="alert">{state.error}</p>
+                <button type="button" className="vbf-btn vbf-btn--ghost" onClick={signOut}>Sign out</button>
+            </div>
+        );
+    }
+
+    const active = (t) => (t.exact ? pathname === t.href : pathname.startsWith(t.href));
+
+    return (
+        <FieldContext.Provider value={{ me: state.me, refreshKey, refresh, pending, signOut }}>
+            <div className="vbf">
+                <Toaster
+                    position="top-center"
+                    toastOptions={{ className: 'vbf-toast', duration: 3500 }}
+                    containerStyle={{ top: 'calc(env(safe-area-inset-top, 0px) + 12px)' }}
+                />
+                {pending.length > 0 && (
+                    <div className="vbf-offline" role="status">
+                        <span aria-hidden="true">📶</span> {pending.length === 1 ? `${pending[0].label} is` : `${pending.length} taps are`} saved on this phone and will be sent when the signal is back.
+                    </div>
+                )}
+                <main className="vbf-main">{children}</main>
+                <nav className="vbf-tabs" aria-label="Field app">
+                    {TABS.map(t => {
+                        const Icon = t.icon;
+                        const on = active(t);
+                        return (
+                            <Link key={t.href} href={t.href} className={`vbf-tab${on ? ' is-active' : ''}`} aria-current={on ? 'page' : undefined}>
+                                <Icon size={22} strokeWidth={on ? 2.4 : 2} aria-hidden="true" />
+                                <span>{t.label}</span>
+                            </Link>
+                        );
+                    })}
+                </nav>
+                {local && <SimulateLocation />}
+                {notice && (
+                    <div className="vbf-sheet-wrap" role="dialog" aria-modal="true" aria-labelledby="vbf-notice-title">
+                        <div className="vbf-sheet">
+                            <div className="vbf-sheet__icon" aria-hidden="true">📍</div>
+                            <h2 id="vbf-notice-title" className="vbf-sheet__title">About your location</h2>
+                            <p className="vbf-sheet__text">
+                                This app reads your location only at the moment you tap <strong>Start my day</strong>, <strong>Check in</strong>,{' '}
+                                <strong>Check out</strong> and <strong>End my day</strong>. It is never tracked in between, and nothing is recorded
+                                when the app is closed.
+                            </p>
+                            <p className="vbf-sheet__text">It is used to confirm your visits and work out travel time and distance for {state.me?.business?.name || 'your company'}.</p>
+                            <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--block" onClick={() => { window.localStorage.setItem(NOTICE_KEY, '1'); setNotice(false); }}>
+                                Got it
+                            </button>
+                        </div>
+                    </div>
+                )}
+            </div>
+        </FieldContext.Provider>
+    );
+}

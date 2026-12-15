@@ -1,0 +1,224 @@
+'use client';
+/**
+ * Today: the rep's day at a glance. Progress, the stops the office planned in
+ * order, the one in progress, and the two taps that bracket the day: Start my
+ * day and End my day.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { toast } from 'react-hot-toast';
+import { Bell, Navigation, Plus } from 'lucide-react';
+import { useField } from '@/components/field/FieldShell';
+import { api } from '@/components/field/api';
+import { getFix } from '@/components/field/location';
+import { sendOrQueue } from '@/components/field/queue';
+import ProgressRing from '@/components/field/ProgressRing';
+import AddVisitSheet from '@/components/field/AddVisitSheet';
+import NoticesSheet from '@/components/field/NoticesSheet';
+import Sheet from '@/components/field/Sheet';
+import Celebrate from '@/components/field/Celebrate';
+import { directionsLink } from '@/lib/cloud/field/geo';
+import { dayLabel, greeting, firstName, timeIST, clock, formatMinutes, formatDistance, formatRupees, placeTypeOf, outcomeLabel } from '@/components/field/fmt';
+
+function useTick(on) {
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        if (!on) return undefined;
+        const t = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(t);
+    }, [on]);
+    return now;
+}
+
+function StopPill({ v, isNext, now }) {
+    if (v.status === 'in_progress') return <span className="vbf-pill vbf-pill--live">● At now · {clock(v.checkIn?.at, now)}</span>;
+    if (v.status === 'completed') return <span className="vbf-pill vbf-pill--done">✓ Done · {formatMinutes(v.onSiteMin)}</span>;
+    if (v.status === 'skipped') return <span className="vbf-pill vbf-pill--skipped">Skipped</span>;
+    return isNext ? <span className="vbf-pill vbf-pill--info">Next stop</span> : <span className="vbf-pill">Planned</span>;
+}
+
+export default function FieldToday() {
+    const { me, refreshKey, refresh } = useField();
+    const [data, setData] = useState(null);
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState('');
+    const [sheet, setSheet] = useState(null); // 'add' | 'notices' | 'end'
+    const [ended, setEnded] = useState(null);
+
+    const load = useCallback(async () => {
+        const r = await api('/api/cloud/field/today');
+        if (r.ok) { setData(r.data); setError(''); } else setError(r.data?.error || 'Could not load today.');
+    }, []);
+
+    useEffect(() => { load(); }, [load, refreshKey]);
+    useEffect(() => {
+        const onVisible = () => { if (!document.hidden) load(); };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => document.removeEventListener('visibilitychange', onVisible);
+    }, [load]);
+
+    const live = data?.visits?.find(v => v.status === 'in_progress') || null;
+    const now = useTick(!!live);
+
+    async function startDay() {
+        setBusy('start');
+        const loc = await getFix();
+        if (loc.error) toast(`${loc.message} Your day starts without it.`, { icon: '📍', duration: 6000 });
+        const r = await sendOrQueue({ path: '/api/cloud/field/day/start', body: { fix: loc.fix || null }, label: 'Start my day' });
+        setBusy('');
+        if (r.queued) { toast('No signal. Your start is saved on the phone and will be sent.', { icon: '📶' }); return; }
+        if (!r.ok) { toast.error(r.data?.error || 'Could not start the day.'); return; }
+        navigator.vibrate?.(40);
+        toast.success(`Day started at ${timeIST(r.data.day?.start?.at)}. Have a great day! 💪`);
+        load();
+    }
+
+    async function endDay() {
+        setBusy('end');
+        const loc = await getFix();
+        const r = await sendOrQueue({ path: '/api/cloud/field/day/end', body: { fix: loc.fix || null }, label: 'End my day' });
+        setBusy('');
+        setSheet(null);
+        if (r.queued) { toast('No signal. Your day end is saved on the phone and will be sent.', { icon: '📶' }); return; }
+        if (!r.ok) { toast.error(r.data?.error || 'Could not end the day.'); return; }
+        navigator.vibrate?.([40, 60, 40]);
+        setEnded(r.data.summary || null);
+        load();
+        refresh();
+    }
+
+    if (error) return <div className="vbf-empty"><span className="vbf-empty__icon" aria-hidden="true">⚠️</span><p>{error}</p><button type="button" className="vbf-btn vbf-btn--primary" onClick={load}>Try again</button></div>;
+    if (!data) return <div className="vbf-boot" aria-busy="true"><div className="vbf-boot__mark" aria-hidden="true" /></div>;
+
+    const s = data.summary;
+    const started = !!data.day?.start?.at;
+    const finished = !!data.day?.end?.at;
+    const visits = data.visits || [];
+    const total = visits.length;
+    const firstPlanned = visits.find(v => v.status === 'planned');
+    const allDone = total > 0 && visits.every(v => v.status === 'completed' || v.status === 'skipped');
+
+    let message;
+    if (finished) message = 'Day ended. Well done!';
+    else if (!total) message = 'Nothing planned yet. Add a visit with + Visit.';
+    else if (!started) message = `${total} visit${total === 1 ? '' : 's'} planned today. Tap Start my day when you head out.`;
+    else if (live) message = `You’re at ${live.place?.name}.`;
+    else if (allDone) message = 'All visits done! Great work today. 🎉';
+    else message = `${s.pending} to go. Next: ${firstPlanned?.place?.name || ''}`;
+
+    return (
+        <>
+            <section className="vbf-hero" aria-label="Today">
+                <div className="vbf-hero__top">
+                    <div>
+                        <h1 className="vbf-hero__greet">{greeting()}, {firstName(me?.employee?.name)}</h1>
+                        <p className="vbf-hero__date">{dayLabel(data.date, { long: true })}</p>
+                    </div>
+                    <button type="button" className="vbf-icon-btn" onClick={() => setSheet('notices')} aria-label={data.unread ? `Notices, ${data.unread} new` : 'Notices'}>
+                        <Bell size={20} aria-hidden="true" />
+                        {data.unread > 0 && <span className="vbf-badge">{data.unread}</span>}
+                    </button>
+                </div>
+                <div className="vbf-hero__body">
+                    <ProgressRing done={s.done} total={total} />
+                    <p className="vbf-hero__msg">{message}</p>
+                </div>
+                {started && (
+                    <div className="vbf-stats">
+                        <span className="vbf-stat">🕘 Started {timeIST(data.day.start.at)}</span>
+                        <span className="vbf-stat">⏱ {formatMinutes(s.onSiteMin)} on site</span>
+                        <span className="vbf-stat" title="Straight-line distance between your check-ins">🛣 {formatDistance(s.km)} · {formatMinutes(s.travelMin)}</span>
+                        {s.ordersValue > 0 && <span className="vbf-stat">🧾 {formatRupees(s.ordersValue)}</span>}
+                    </div>
+                )}
+                {!started && !finished && (
+                    <button type="button" className="vbf-btn vbf-btn--lg vbf-btn--block vbf-btn--start vbf-btn--on-dark" onClick={startDay} disabled={busy === 'start'}>
+                        {busy === 'start' ? 'Finding you…' : '☀️ Start my day'}
+                    </button>
+                )}
+            </section>
+
+            {live && (
+                <Link href={`/cloud/field/visit/${live._id}`} className="vbf-live">
+                    <span className="vbf-live__dot" aria-hidden="true" />
+                    <span className="vbf-live__text">At {live.place?.name}</span>
+                    <span className="vbf-live__clock">{clock(live.checkIn?.at, now)}</span>
+                </Link>
+            )}
+
+            <div className="vbf-row" style={{ justifyContent: 'space-between' }}>
+                <h2 className="vbf-section-title">Today&apos;s visits</h2>
+                {!finished && <button type="button" className="vbf-btn vbf-btn--sm" onClick={() => setSheet('add')}><Plus size={16} aria-hidden="true" /> Visit</button>}
+            </div>
+
+            {total === 0 ? (
+                <div className="vbf-card vbf-empty">
+                    <span className="vbf-empty__icon" aria-hidden="true">🗺️</span>
+                    <p>The office hasn&apos;t planned any visits for you today. You can add one yourself.</p>
+                </div>
+            ) : (
+                <ol className="vbf-stops">
+                    {visits.map((v, i) => {
+                        const type = placeTypeOf(v.place?.type);
+                        const cls = v.status === 'in_progress' ? ' is-live' : v.status === 'completed' ? ' is-done' : v.status === 'skipped' ? ' is-skipped' : '';
+                        const nav = v.status === 'planned' ? directionsLink(v.place) : '';
+                        return (
+                            <li key={v._id} className={`vbf-stop${cls}`}>
+                                <span className="vbf-stop__num" aria-hidden="true">{v.status === 'completed' ? '✓' : i + 1}</span>
+                                <div className="vbf-stop__body">
+                                    <Link href={`/cloud/field/visit/${v._id}`} className="vbf-stop__link">
+                                        <span className="vbf-stop__name">{type.icon} {v.place?.name}</span>
+                                    </Link>
+                                    <span className="vbf-stop__meta">{[type.label, v.place?.area].filter(Boolean).join(' · ')}{v.planned ? '' : ' · added by you'}</span>
+                                    {v.purpose && v.status === 'planned' && <span className="vbf-stop__purpose">📝 {v.purpose}</span>}
+                                    {v.status === 'completed' && v.outcome && <span className="vbf-stop__meta">{outcomeLabel(v.outcome)} · {timeIST(v.checkIn?.at)} to {timeIST(v.checkOut?.at)}</span>}
+                                    {v.status === 'skipped' && v.skipReason && <span className="vbf-stop__meta">{v.skipReason}</span>}
+                                    <div className="vbf-stop__foot">
+                                        <StopPill v={v} isNext={!live && v._id === firstPlanned?._id} now={now} />
+                                        {nav && (
+                                            <a className="vbf-nav-link" href={nav} target="_blank" rel="noopener noreferrer">
+                                                <Navigation size={14} aria-hidden="true" /> Navigate
+                                            </a>
+                                        )}
+                                    </div>
+                                </div>
+                            </li>
+                        );
+                    })}
+                </ol>
+            )}
+
+            {started && !finished && (
+                <button type="button" className="vbf-btn vbf-btn--ghost vbf-btn--block" onClick={() => setSheet('end')}>🌇 End my day</button>
+            )}
+            {finished && (
+                <div className="vbf-card vbf-dayend">
+                    <span className="vbf-dayend__trophy" aria-hidden="true">🏆</span>
+                    <p className="vbf-dayend__title">Day ended at {timeIST(data.day.end.at)}</p>
+                    <p className="vbf-muted">{s.done} visit{s.done === 1 ? '' : 's'} done · {formatMinutes(s.onSiteMin)} on site · {formatDistance(s.km)} travelled</p>
+                </div>
+            )}
+
+            {sheet === 'add' && <AddVisitSheet onClose={() => setSheet(null)} />}
+            {sheet === 'notices' && <NoticesSheet onClose={() => setSheet(null)} onRead={load} />}
+            {sheet === 'end' && (
+                <Sheet title="End your day?" icon="🌇" onClose={() => setSheet(null)}>
+                    <p className="vbf-sheet__text">
+                        {s.done} of {total} visit{total === 1 ? '' : 's'} done.
+                        {s.pending > 0 ? ` ${s.pending} not visited will show as not done.` : ''}
+                        {live ? ` You are still checked in at ${live.place?.name}; it will be checked out now.` : ''}
+                    </p>
+                    <div className="vbf-sheet__actions">
+                        <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--block" onClick={endDay} disabled={busy === 'end'}>{busy === 'end' ? 'Ending…' : 'End my day'}</button>
+                        <button type="button" className="vbf-btn vbf-btn--ghost vbf-btn--block" onClick={() => setSheet(null)}>Not yet</button>
+                    </div>
+                </Sheet>
+            )}
+            {ended && (
+                <Celebrate stamp="Day done" title={`${ended.done} visit${ended.done === 1 ? '' : 's'} today`} sub={`${formatMinutes(ended.onSiteMin)} with customers · ${formatDistance(ended.km)} on the road`}>
+                    <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--lg vbf-btn--on-dark" onClick={() => setEnded(null)}>Close</button>
+                </Celebrate>
+            )}
+        </>
+    );
+}

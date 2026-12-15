@@ -6,12 +6,17 @@ import { toast } from 'react-hot-toast';
 import { generateWhatsAppPayload } from '@/lib/shareEngine';
 import { PAPER_SIZES } from '@/lib/cloud/invoice/settings';
 import { SkeletonPage } from '@/components/ui/skeleton';
-import { CheckCircle2, Link2, MessageSquare, Pencil, Trash2, Ban, FileDown } from 'lucide-react';
+import { CheckCircle2, Link2, MessageSquare, Pencil, Trash2, Ban, FileDown, Undo2 } from 'lucide-react';
+
+/** An invoice from the field app that still needs an admin's decision. */
+const awaitingDecision = (d) => d.docType === 'Invoice' && d.status === 'draft' && ['pending', 'sent_back'].includes(d.approval?.status);
 
 export default function CloudDocumentsPage() {
     const [documents, setDocuments] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [filter, setFilter] = useState('all');
+    // ?approval=pending (the link in a field alert) opens on the approval list.
+    // Read once on the client: the dashboard renders nothing here on the server.
+    const [filter, setFilter] = useState(() => (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('approval') === 'pending' ? 'approval' : 'all'));
     const [noteInvoice, setNoteInvoice] = useState(null);
     const [noteForm, setNoteForm] = useState({ noteType: 'CreditNote', amount: '', reason: '' });
 
@@ -22,7 +27,23 @@ export default function CloudDocumentsPage() {
 
     const filtered = filter === 'all' ? documents
         : filter === 'Notes' ? documents.filter(d => d.docType === 'CreditNote' || d.docType === 'DebitNote')
+        : filter === 'approval' ? documents.filter(awaitingDecision)
         : documents.filter(d => d.docType === filter);
+    const approvalCount = documents.filter(d => d.approval?.status === 'pending' && awaitingDecision(d)).length;
+
+    // Returns a field invoice to the rep who made it, with a note.
+    async function handleSendBack(doc) {
+        const note = window.prompt(`Send this invoice back to ${doc.createdBy?.name || 'the rep'}? They will see your note on their phone.\n\nWhat should change?`);
+        if (note === null) return;
+        if (!note.trim()) { toast.error('Write a note for the rep.'); return; }
+        try {
+            const res = await fetch(`/api/cloud/documents/${doc._id}/send-back`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) { toast.error(d.error || 'Could not send it back.'); return; }
+            toast.success('Sent back. The rep has been told.');
+            loadDocs();
+        } catch { toast.error('Network error.'); }
+    }
 
     // Cancelling an issued invoice puts its goods back in stock and reverses
     // its sales voucher; the invoice stays on file, marked cancelled.
@@ -141,6 +162,11 @@ export default function CloudDocumentsPage() {
                         {t.l} {t.k === 'all' ? `(${documents.length})` : t.k === 'Notes' ? `(${documents.filter(d => d.docType === 'CreditNote' || d.docType === 'DebitNote').length})` : `(${documents.filter(d => d.docType === t.k).length})`}
                     </button>
                 ))}
+                {(approvalCount > 0 || filter === 'approval') && (
+                    <button onClick={() => setFilter('approval')} style={{ padding: '8px 18px', borderRadius: '8px', border: 'none', background: filter === 'approval' ? 'var(--status-warning-fg)' : 'var(--status-warning-bg)', color: filter === 'approval' ? 'var(--text-on-accent)' : 'var(--status-warning-fg)', fontWeight: 700, fontSize: '13px', cursor: 'pointer', fontFamily: 'inherit' }}>
+                        Pending approval ({approvalCount})
+                    </button>
+                )}
             </div>
 
             <div style={{ background: 'var(--bg-white)', borderRadius: '12px', border: '1px solid var(--border)', overflow: 'hidden' }}>
@@ -167,6 +193,21 @@ export default function CloudDocumentsPage() {
                                     <tr key={doc._id || i} style={{ borderBottom: '1px solid var(--border)' }}>
                                         <td data-label="Document" style={tdStyle}>
                                             <strong style={{ color: 'var(--secondary-color)' }}>{doc.docNumber || 'Draft'}</strong>
+                                            {doc.approval?.status === 'pending' && doc.status === 'draft' && (
+                                                <div style={{ marginTop: 4 }}>
+                                                    <span style={{ padding: '2px 8px', borderRadius: '10px', fontSize: '10.5px', fontWeight: 700, background: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)', border: '1px solid var(--status-warning-border)' }}>
+                                                        Pending approval · {doc.createdBy?.name || 'field'}
+                                                    </span>
+                                                </div>
+                                            )}
+                                            {doc.approval?.status === 'sent_back' && doc.status === 'draft' && (
+                                                <div style={{ marginTop: 4, fontSize: '10.5px', color: 'var(--text-muted)', maxWidth: 220 }}>
+                                                    <span style={{ fontWeight: 700, color: 'var(--status-danger-fg)' }}>Sent back to {doc.createdBy?.name || 'the rep'}:</span> {doc.approval.note}
+                                                </div>
+                                            )}
+                                            {doc.createdBy?.via === 'field' && doc.status !== 'draft' && (
+                                                <div style={{ marginTop: 3, fontSize: '10.5px', color: 'var(--text-muted)' }}>📱 {doc.createdBy.name}</div>
+                                            )}
                                         </td>
                                         <td data-label="Type" style={tdStyle}>
                                             {(() => {
@@ -232,7 +273,12 @@ export default function CloudDocumentsPage() {
                                                     </>
                                                 )}
                                                 {doc.docType !== 'CreditNote' && doc.docType !== 'DebitNote' && !(doc.docType === 'Invoice' && doc.status !== 'draft') && (
-                                                    <Link href={`/cloud/dashboard/documents/new?edit=${doc._id}`} style={{ ...btnSmall, background: 'var(--accent-subtle)', color: 'var(--accent)' }}><Pencil size={14} aria-hidden="true" /> Edit</Link>
+                                                    <Link href={`/cloud/dashboard/documents/new?edit=${doc._id}`} style={{ ...btnSmall, background: 'var(--accent-subtle)', color: 'var(--accent)' }}>
+                                                        <Pencil size={14} aria-hidden="true" /> {doc.approval?.status === 'pending' && doc.status === 'draft' ? 'Review & issue' : 'Edit'}
+                                                    </Link>
+                                                )}
+                                                {doc.approval?.status === 'pending' && doc.status === 'draft' && (
+                                                    <button onClick={() => handleSendBack(doc)} style={{ ...btnSmall, background: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}><Undo2 size={14} aria-hidden="true" /> Send back</button>
                                                 )}
                                                 {doc.docType === 'Quote' && (
                                                     <Link href={`/cloud/dashboard/documents/new?convert=${doc._id}`} style={{ ...btnSmall, background: 'var(--status-success-bg)', color: 'var(--status-success-fg)' }}>

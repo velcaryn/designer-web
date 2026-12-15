@@ -156,6 +156,29 @@ const ERP_PATHS = [
     '/api/auth/:path*',
 ];
 
+/*
+ * The field sales app (/cloud/field) is the one place the ERP needs the
+ * phone's location and camera, and the one page that is installed to a home
+ * screen. It gets the ERP policy plus exactly that:
+ *
+ *   - manifest-src 'self': the web app manifest at /cloud/field/manifest.webmanifest.
+ *   - Permissions-Policy geolocation=(self) and camera=(self): Start day,
+ *     Check in, Check out and End day read the GPS, and the visiting-card
+ *     photo opens the camera. The site-wide policy turns both off, and
+ *     stays off everywhere else.
+ *
+ * Permissions-Policy belongs to the document, so the rep must ARRIVE on
+ * /cloud/field with a full page load; a client-side navigation from
+ * /cloud/login would keep the login page's geolocation=(). The login page
+ * and the dashboard therefore send a field rep there with
+ * window.location, never router.push.
+ */
+const FIELD_CSP = ERP_CSP.replace("manifest-src 'none'", "manifest-src 'self'");
+const FIELD_HEADERS = [
+    { key: 'Content-Security-Policy', value: FIELD_CSP },
+    { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(self), interest-cohort=()' },
+];
+
 const SECURITY_HEADERS = [
     /* Clickjacking. `frame-ancestors 'none'` in the CSP above supersedes
        this for modern browsers; this is what covers the older ones. */
@@ -224,6 +247,10 @@ const nextConfig = {
                 source,
                 headers: [{ key: 'Content-Security-Policy', value: ERP_CSP }],
             })),
+            /* After the ERP entries, so the field app's CSP and
+               Permissions-Policy replace both of theirs. */
+            { source: '/cloud/field', headers: FIELD_HEADERS },
+            { source: '/cloud/field/:path*', headers: FIELD_HEADERS },
             /* The demo sites are sixteen fictional businesses. They must
                never be indexed: a fake bakery ranking for a real query is
                thin content at best, and at worst someone finds it without

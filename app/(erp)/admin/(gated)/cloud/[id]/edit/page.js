@@ -294,7 +294,7 @@ export default function EditClientPage({ params }) {
     }
 
     const adminSeats = team.filter(t => t.role === 'owner' || t.role === 'admin').length;
-    const subSeats = team.filter(t => t.role === 'custom').length;
+    const subSeats = team.filter(t => t.role === 'custom' || t.role === 'field').length;
     const adminLimit = form.adminSeatLimit === '' ? (client.subscription?.adminSeatLimit ?? null) : Number(form.adminSeatLimit);
     const subLimit = form.subUserSeatLimit === '' ? (client.subscription?.subUserSeatLimit ?? null) : Number(form.subUserSeatLimit);
     const overAdmin = adminLimit !== null && adminSeats > adminLimit;

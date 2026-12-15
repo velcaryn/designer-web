@@ -3,14 +3,19 @@ import { ObjectId } from 'mongodb';
 import bcrypt from 'bcryptjs';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { sanitizeStr, sanitizeEmail } from '@/lib/erpHelpers';
-import { sanitizePermissions, permissionDenied } from '@/lib/permissions';
+import { sanitizePermissions, permissionDenied, isAdminRole } from '@/lib/permissions';
 import { seatLimitsForTier } from '@/lib/tiers';
 import { logAudit } from '@/lib/auditLog';
 import { NOT_DELETED } from '@/lib/userLifecycle';
 
 export const dynamic = 'force-dynamic';
 
-const ACCOUNT_ROLES = ['admin', 'custom'];
+/*
+ * 'field' is a field sales rep: the phone app at /cloud/field, no workspace
+ * module. It takes a sub-user seat, like 'custom'.
+ */
+const ACCOUNT_ROLES = ['admin', 'custom', 'field'];
+const SUB_USER_ROLES = ['custom', 'field'];
 
 function publicAccount(u) {
     if (!u) return null;
@@ -54,7 +59,7 @@ export async function GET(req, context) {
 /**
  * POST /api/cloud/erp/hr/employees/[id]/account
  * Promotes an Employee to a login-enabled User Account. { username, password, role, permissions? }
- * role: 'admin' (universal rights) or 'custom' (per-module checklist).
+ * role: 'admin' (universal rights), 'custom' (per-module checklist) or 'field' (the field sales app).
  */
 export async function POST(req, context) {
     try {
@@ -64,7 +69,7 @@ export async function POST(req, context) {
         if (denied) return denied;
         // Only the Primary/Secondary Admin can create accounts - a custom sub-user never can,
         // even if this route were somehow reached (defense in depth beyond nav hiding).
-        if (user.role === 'custom') return NextResponse.json({ error: 'Only an Admin can create user accounts.' }, { status: 403 });
+        if (!isAdminRole(user)) return NextResponse.json({ error: 'Only an Admin can create user accounts.' }, { status: 403 });
 
         const { id } = await context.params;
         const body = await req.json();
@@ -82,7 +87,7 @@ export async function POST(req, context) {
 
         if (!username) return NextResponse.json({ error: 'Username is required.' }, { status: 400 });
         if (password.length < 8) return NextResponse.json({ error: 'Password must be at least 8 characters.' }, { status: 400 });
-        if (!role) return NextResponse.json({ error: 'Role must be admin or custom.' }, { status: 400 });
+        if (!role) return NextResponse.json({ error: 'Role must be admin, custom or field.' }, { status: 400 });
 
         // Usernames are unique platform-wide today (login looks up by username alone,
         // with no tenant scoping) - this preserves that invariant for the new sub-user path.
@@ -103,7 +108,7 @@ export async function POST(req, context) {
                 return NextResponse.json({ error: `Admin seat limit reached (${adminSeatLimit}). Upgrade your plan to add more admins.` }, { status: 403 });
             }
         } else {
-            const subUserCount = await db.collection('tenant_users').countDocuments({ tenantId: user.tenantId, role: 'custom', ...NOT_DELETED });
+            const subUserCount = await db.collection('tenant_users').countDocuments({ tenantId: user.tenantId, role: { $in: SUB_USER_ROLES }, ...NOT_DELETED });
             if (subUserCount >= subUserSeatLimit) {
                 return NextResponse.json({ error: `Sub-user seat limit reached (${subUserSeatLimit}). Upgrade your plan to add more users.` }, { status: 403 });
             }
@@ -153,7 +158,7 @@ export async function PUT(req, context) {
         if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         const denied = permissionDenied(user, 'hr');
         if (denied) return denied;
-        if (user.role === 'custom') return NextResponse.json({ error: 'Only an Admin can manage user accounts.' }, { status: 403 });
+        if (!isAdminRole(user)) return NextResponse.json({ error: 'Only an Admin can manage user accounts.' }, { status: 403 });
 
         const { id } = await context.params;
         const body = await req.json();
@@ -166,9 +171,10 @@ export async function PUT(req, context) {
         const update = { updatedAt: new Date() };
         if (body.role !== undefined && ACCOUNT_ROLES.includes(body.role)) update.role = body.role;
         const effectiveRole = update.role || account.role;
-        if (effectiveRole === 'custom' && body.permissions !== undefined) {
-            update.permissions = sanitizePermissions(body.permissions);
-        } else if (effectiveRole === 'admin') {
+        if (effectiveRole === 'custom') {
+            if (body.permissions !== undefined) update.permissions = sanitizePermissions(body.permissions);
+        } else {
+            // Admin and field accounts carry no checklist.
             update.permissions = undefined;
         }
         if (body.active !== undefined) update.active = !!body.active;
@@ -193,7 +199,7 @@ export async function PUT(req, context) {
                 }
             } else {
                 const subUserSeatLimit = tenant?.subscription?.subUserSeatLimit ?? limits.subUserSeatLimit;
-                const subUserCount = await db.collection('tenant_users').countDocuments({ tenantId: user.tenantId, role: 'custom', active: true, _id: { $ne: account._id } });
+                const subUserCount = await db.collection('tenant_users').countDocuments({ tenantId: user.tenantId, role: { $in: SUB_USER_ROLES }, active: true, _id: { $ne: account._id }, ...NOT_DELETED });
                 if (subUserCount >= subUserSeatLimit) {
                     return NextResponse.json({ error: `Sub-user seat limit reached (${subUserSeatLimit}). Upgrade your plan to add more users.` }, { status: 403 });
                 }

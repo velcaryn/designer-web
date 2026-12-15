@@ -29,7 +29,7 @@ export async function GET(req) {
             { $group: {
                 _id: '$tenantId',
                 adminCount: { $sum: { $cond: [{ $in: ['$role', ['owner', 'admin']] }, 1, 0] } },
-                subUserCount: { $sum: { $cond: [{ $eq: ['$role', 'custom'] }, 1, 0] } },
+                subUserCount: { $sum: { $cond: [{ $in: ['$role', ['custom', 'field']] }, 1, 0] } },
             } },
         ]).toArray() : [];
         const countMap = Object.fromEntries(counts.map(c => [c._id, c]));

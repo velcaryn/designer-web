@@ -7,6 +7,7 @@ import '@/components/ui/app-reset.css';
 import ToasterProvider from '@/components/dashboard/ToasterProvider';
 import VelbizLockup from '@/components/cloud-app/VelbizLockup';
 import { SkeletonShell } from '@/components/ui/skeleton';
+import NotificationBell from '@/components/cloud-app/notify/NotificationBell';
 
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getNavIcon, DEFAULT_ICON_PACK } from '@/lib/iconPacks';
@@ -81,6 +82,16 @@ const NAV_GROUPS = [
         items: [
             { href: '/cloud/dashboard/erp/expenses', label: 'Expenses', perm: 'expenses' },
             { href: '/cloud/dashboard/config/tax-profiles', label: 'Tax Profiles & GST', perm: 'accounting' },
+        ],
+    },
+    {
+        // The office side of the field app (/cloud/field): where reps are now,
+        // what they are planned to visit, and how the visits went.
+        label: 'Field Sales',
+        items: [
+            { href: '/cloud/dashboard/field', label: 'Field Board', perm: 'field', exact: true },
+            { href: '/cloud/dashboard/field/plan', label: 'Visit Planner', perm: 'field' },
+            { href: '/cloud/dashboard/field/reports', label: 'Field Reports', perm: 'field' },
         ],
     },
     {
@@ -192,6 +203,8 @@ export default function CloudDashboardLayout({ children }) {
             .then(r => r.json())
             .then(d => {
                 if (!d.authenticated) { router.replace('/cloud/login'); return; }
+                // Field reps have their own app; a full load so its headers apply.
+                if (d.user?.role === 'field') { window.location.replace('/cloud/field'); return; }
                 setUser(d.user);
                 setLoading(false);
             })
@@ -318,6 +331,9 @@ export default function CloudDashboardLayout({ children }) {
                                 Logged in as: <strong>{user?.name || user?.username || user?.email}</strong>
                                 {user?.businessName && <span className="cloud-header-tenant"> ({user.businessName})</span>}
                             </div>
+
+                            {/* Field visits and invoices waiting for approval, for whoever manages Field Sales. */}
+                            {hasPermission(user, 'field') && <NotificationBell />}
                         </div>
                     </header>
 

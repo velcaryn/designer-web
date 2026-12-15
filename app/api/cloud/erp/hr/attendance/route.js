@@ -3,18 +3,15 @@ import { ObjectId } from 'mongodb';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { sanitizeStr } from '@/lib/erpHelpers';
 import { permissionDenied } from '@/lib/permissions';
+import { attendanceDayBounds } from '@/lib/cloud/hr/attendanceDay';
 
 export const dynamic = 'force-dynamic';
 
 const ATTENDANCE_STATUSES = ['present', 'absent', 'half-day', 'leave'];
 
-function dayBounds(dateStr) {
-    const start = new Date(dateStr);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    return { start, end };
-}
+// Shared with the field app, which marks a rep present on Start day: both
+// must store the same instant for the same date.
+const dayBounds = attendanceDayBounds;
 
 /**
  * GET /api/cloud/erp/hr/attendance?date=YYYY-MM-DD or ?employeeId=...
@@ -87,6 +84,8 @@ export async function POST(req) {
                     checkIn: sanitizeStr(body.checkIn, 10),
                     checkOut: sanitizeStr(body.checkOut, 10),
                     notes: sanitizeStr(body.notes, 500),
+                    // Marked by hand: the field app's Start day never overwrites it.
+                    source: 'manual',
                     updatedAt: new Date(),
                 },
                 $setOnInsert: { createdAt: new Date() },

@@ -232,7 +232,7 @@ export default function EmployeesPage() {
                             <div className="erp-account-row">
                                 {emp.account ? (
                                     <span className={`erp-account-badge ${emp.account.active ? 'is-active' : 'is-inactive'}`}>
-                                        {emp.account.active ? '🔓' : '🔒'} {emp.account.role === 'admin' ? 'Admin' : 'Custom'} account {emp.account.active ? '' : '(inactive)'}
+                                        {emp.account.active ? '🔓' : '🔒'} {emp.account.role === 'admin' ? 'Admin' : emp.account.role === 'field' ? 'Field sales' : 'Custom'} account {emp.account.active ? '' : '(inactive)'}
                                     </span>
                                 ) : (
                                     <span className="erp-account-badge is-none">No login account</span>
@@ -366,8 +366,22 @@ export default function EmployeesPage() {
                                         >
                                             🎛️ Custom - Pick exactly what they can see
                                         </button>
+                                        <button
+                                            type="button" onClick={() => setAccountForm(p => ({ ...p, role: 'field' }))}
+                                            className={accountForm.role === 'field' ? 'active' : ''}
+                                        >
+                                            📱 Field sales - Mobile app for visits, quotes and invoices
+                                        </button>
                                     </div>
                                 </div>
+
+                                {accountForm.role === 'field' && (
+                                    <p className="erp-field-role-note">
+                                        Signs in at the same login page and lands in the phone app: today&apos;s visits you plan in
+                                        Field Sales, check in and out with location, quotes, and invoices that wait for your approval.
+                                        Sees his own attendance and payslips only, never the workspace.
+                                    </p>
+                                )}
 
                                 {accountForm.role === 'custom' && (
                                     <div className="erp-permission-grid">
@@ -464,6 +478,11 @@ export default function EmployeesPage() {
                 .erp-role-toggle button.active {
                     border-color: var(--primary-color); background: linear-gradient(135deg, var(--primary-color), var(--primary-light)); color: #fff;
                     box-shadow: 0 4px 12px rgba(72,38,131,0.25);
+                }
+
+                .erp-field-role-note {
+                    margin: 12px 0 0; padding: 12px 14px; border-radius: 10px; font-size: 13px; line-height: 1.5;
+                    background: var(--primary-faint); color: var(--text-main); border: 1px solid var(--border);
                 }
 
                 .erp-permission-grid {

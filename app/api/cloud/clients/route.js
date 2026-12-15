@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { CONTACT_ROLES, sanitizeStr, sanitizeBankDetails } from '@/lib/erpHelpers';
 import { permissionDenied } from '@/lib/permissions';
+import { PLACE_TYPE_KEYS } from '@/lib/cloud/field/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -65,6 +66,10 @@ export async function POST(req) {
             paymentTerms: sanitizeStr(body.paymentTerms, 200),
             notes: sanitizeStr(body.notes, 2000),
             bankDetails: sanitizeBankDetails(body.bankDetails),
+            // Field sales: what kind of place this is and the area it is in,
+            // for the visit planner. Absent unless given.
+            ...(PLACE_TYPE_KEYS.includes(body.placeType) ? { placeType: body.placeType } : {}),
+            ...(sanitizeStr(body.area, 100) ? { area: sanitizeStr(body.area, 100) } : {}),
             createdAt: new Date(),
             updatedAt: new Date(),
         };

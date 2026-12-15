@@ -6,6 +6,8 @@ import { permissionDenied, approvalBlocked } from '@/lib/permissions';
 import { computeInvoiceStatus, computeNoteAdjustments } from '@/lib/erpHelpers';
 import { resolveInvoiceSettings } from '@/lib/cloud/invoice/settings';
 import { composeFields, prepareMoney, completeIssue, numberFor, cancelInvoice, sellerInfoOf, sellerSnapshot } from '@/lib/cloud/invoice/issue';
+import { awaitsApproval, approveIssued, refreshPendingCopy } from '@/lib/cloud/field/approval';
+import { VISITS } from '@/lib/cloud/field/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -165,6 +167,14 @@ export async function PUT(req, context) {
             ? await completeIssue(db, { tenant, user, docId: existing._id, doc: { ...existing, ...update }, stockPlan, warehouse })
             : [];
 
+        // An invoice from the field app: issuing it is the approval, and the
+        // rep is told. Saved without issuing, it stays pending and the visit's
+        // copy picks up the new total. (lib/cloud/field/approval.js)
+        if (isInvoice && awaitsApproval(existing)) {
+            if (issuing) await approveIssued(db, { user, doc: existing, docNumber: update.docNumber, grandTotal: update.grandTotal });
+            else await refreshPendingCopy(db, { tenantId: user.tenantId, doc: existing, grandTotal: update.grandTotal });
+        }
+
         return NextResponse.json({
             success: true,
             docNumber: update.docNumber,
@@ -199,6 +209,8 @@ export async function DELETE(req, context) {
         }
 
         await db.collection('tenant_documents').deleteOne({ _id: new ObjectId(id), tenantId: user.tenantId });
+        // A field invoice deleted before approval leaves its visit too.
+        if (doc.visitId) await db.collection(VISITS).updateMany({ tenantId: user.tenantId, 'documents.docId': id }, { $pull: { documents: { docId: id } } });
         return NextResponse.json({ success: true });
     } catch (err) {
         return NextResponse.json({ error: safeCloudError(err, 'DELETE /api/cloud/documents/[id]') }, { status: 500 });

@@ -3,6 +3,7 @@ import { ObjectId } from 'mongodb';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { CONTACT_ROLES, sanitizeStr, sanitizeBankDetails } from '@/lib/erpHelpers';
 import { permissionDenied } from '@/lib/permissions';
+import { PLACE_TYPE_KEYS } from '@/lib/cloud/field/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,6 +56,8 @@ export async function PUT(req, context) {
         if (body.paymentTerms !== undefined) update.paymentTerms = sanitizeStr(body.paymentTerms, 200);
         if (body.notes !== undefined) update.notes = sanitizeStr(body.notes, 2000);
         if (body.bankDetails !== undefined) update.bankDetails = sanitizeBankDetails(body.bankDetails);
+        if (body.placeType !== undefined) update.placeType = PLACE_TYPE_KEYS.includes(body.placeType) ? body.placeType : null;
+        if (body.area !== undefined) update.area = sanitizeStr(body.area, 100);
         update.updatedAt = new Date();
 
         const result = await db.collection('tenant_clients').updateOne(

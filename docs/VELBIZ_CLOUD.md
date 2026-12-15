@@ -218,3 +218,98 @@ vouchers and posts them into the hospital's VelBiz Cloud company.
 - **Fixed alongside:** `createLedger` built its duplicate-name check from the
   name unescaped, so a name with brackets or a dot did not match itself and
   the same ledger could be made twice.
+
+## Field sales
+
+A phone app for sales reps at `/cloud/field`. The admin plans each rep's day
+of hospitals and clinics on the desktop dashboard. The rep starts the day,
+checks in and out of each place, records whom he met and what came of it, and
+makes quotes and invoices from the inventory. The admin sees every visit live
+and gets an alert at each check-out.
+
+**The role and its fence.**
+
+- An employee gets a field login from HR, Employees, Create login, "Field
+  sales". The account is a `tenant_users` row with `role: 'field'` and the
+  employee's `employeeId`, and it counts against the same sub-user seats as a
+  custom role.
+- `field` has no module rights, so `hasPermission` is false for every module.
+- `getCloudUser` refuses a field session on every route except
+  `/api/cloud/field/*` and `/api/cloud/auth` (`lib/cloud/field/fence.js`).
+  This is the one place every API route passes through, so a rep cannot reach
+  items (cost prices), documents, the ERP home figures or the admin field
+  pages, even on routes that only check for a session.
+- Rep routes use `getFieldUser` (`lib/cloud/field/auth.js`): role `field`, an
+  active employee record, and the tenant's `field` entitlement. Every query is
+  scoped by the tenant and the session's `employeeId`, never by the request
+  body. Another rep's visit answers 404.
+- Admin routes live under `/api/cloud/erp/field/*` and check
+  `permissionDenied(user, 'field')`. `isAdminRole` replaced `role ===
+  'custom'` in the theme and account routes, so a new role is refused there
+  by default.
+- Signing in as a rep, or opening the dashboard as one, is a full page load
+  to `/cloud/field` (`window.location`), so that page's own headers apply.
+
+**The phone.** `next.config.mjs` gives `/cloud/field` its own CSP with
+`manifest-src 'self'` and `Permissions-Policy: geolocation=(self),
+camera=(self), microphone=()`, declared after the site-wide headers, which
+turn both off everywhere else. The app installs from the browser's "Add to
+Home screen" (manifest at `/cloud/field/manifest.webmanifest`, icons in
+`public/field/`). Location is read only on a tap: Start day, Check in, Check
+out and End day. There is no background tracking.
+
+**Data.**
+
+| Collection | One per | Holds |
+|---|---|---|
+| `erp_field_visits` | stop | The place snapshot, the admin's purpose note, status (planned, in progress, completed, skipped), check-in and check-out with server time, device time and fix, the travel leg, time on site, outcome, notes, contacts, photo ids, documents made there, follow-up date, flags. |
+| `erp_field_days` | rep and day | Start and end fixes and cached totals. Start day marks the rep present in `erp_attendance` with `source: 'field'`; a row the admin marked by hand is never overwritten. |
+| `erp_field_media` | photo | Visiting cards: JPEG made on the phone at a 1280 px edge, refused over 400 KB or when the bytes are not an image, at most 4 a visit. Its own collection so it can move to object storage. |
+| `erp_notifications` | alert | `audience` (the admins, or one user), kind, title, body, link, `readBy`. |
+
+Customers gain `placeType`, `area`, `geo` (set by the first check-in with an
+accurate fix) and `fieldContacts` (people met, one per phone number).
+Documents gain `createdBy`, `clientId`, `visitId` and `approval`.
+
+**The numbers** are pure functions in `lib/cloud/field/geo.js` and
+`metrics.js`, which `check:field` tests by hand-worked values.
+
+- A day is an IST date key (`Asia/Kolkata`); the server runs in UTC.
+- The geofence is 300 m from the place's pin after subtracting the fix's
+  accuracy. Further away, the rep types a reason and the visit is flagged; he
+  is never stopped.
+- A tap that waited in the phone's queue keeps its device time if it arrives
+  between a minute and 12 hours late, never earlier than the previous event.
+- Travel is from the previous check-out (or the day's start) to this check-in.
+  Distance is straight-line km and is labelled so; road distance needs a Maps
+  key.
+
+**Invoices from the field wait for approval.** A rep's quote is issued and
+numbered at once. A rep's invoice is a draft with `approval.status:
+'pending'`, so it takes no number, moves no stock and posts no voucher. It
+shows on Documents under "Pending approval". Issuing it there approves it and
+tells the rep; "Send back" returns it with a note
+(`/api/cloud/documents/[id]/send-back`). Prices always come from the item
+records on the server: the rep can choose quantity and unit, not price. Both
+the dashboard and the field app create documents through
+`lib/cloud/invoice/create.js`.
+
+**Alerts.** `notify()` (`lib/cloud/notify/`) stores the alert, then sends it
+to every admin who has linked Telegram and left that kind switched on. The
+send waits at most 3.5 seconds and fails open, so a check-out never waits on
+Telegram. The dashboard bell polls every 30 seconds and shows a browser popup
+when the tab is hidden and permission is given. To link Telegram: Config,
+Alerts, Connect Telegram opens the VelBiz bot with a one-time code (valid 15
+minutes); press Start in Telegram, then Verify. Verify reads the bot's
+pending updates and binds every waiting code, so two admins linking at once
+both succeed.
+
+**Testing on a laptop.** On `localhost` the field app shows a "Simulate
+location" panel: stand 40 m from a planned place, 2 km away, walk on, or type
+a position. To use a real phone's GPS and camera against a laptop server,
+connect it by USB and use port forwarding in `chrome://inspect` to
+`localhost:4100`; Chrome on the phone then treats it as a secure origin.
+
+`check:field` covers the arithmetic, the fence, that every rep route calls
+`getFieldUser` and every admin route checks the `field` permission, that no
+rep response carries cost prices or bank details, and the field headers.

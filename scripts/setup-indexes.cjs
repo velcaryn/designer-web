@@ -177,6 +177,24 @@ async function setupIndexes() {
     await db.collection('audit_logs').createIndex({ tenantId: 1, at: -1 }, { name: 'audit_logs_tenantId_at' });
     console.log('  ✅  audit_logs (Cloud)');
 
+    // ── Field sales (lib/cloud/field) ───────────────────────────────────────────
+    // A rep's day is read by (tenant, rep, date); the admin board and reports
+    // read a date range across reps; a visit's documents are found by docId when
+    // an invoice is approved, sent back or deleted.
+    await db.collection('erp_field_visits').createIndex({ tenantId: 1, employeeId: 1, date: 1, seq: 1 }, { name: 'erp_field_visits_tenant_rep_date_seq' });
+    await db.collection('erp_field_visits').createIndex({ tenantId: 1, date: 1 }, { name: 'erp_field_visits_tenant_date' });
+    await db.collection('erp_field_visits').createIndex({ tenantId: 1, clientId: 1, date: -1 }, { name: 'erp_field_visits_tenant_client_date' });
+    await db.collection('erp_field_visits').createIndex({ tenantId: 1, 'documents.docId': 1 }, { sparse: true, name: 'erp_field_visits_tenant_docId' });
+    await db.collection('erp_field_days').createIndex({ tenantId: 1, employeeId: 1, date: 1 }, { unique: true, name: 'erp_field_days_tenant_rep_date' });
+    await db.collection('erp_field_days').createIndex({ tenantId: 1, date: 1 }, { name: 'erp_field_days_tenant_date' });
+    await db.collection('erp_field_media').createIndex({ tenantId: 1, visitId: 1 }, { name: 'erp_field_media_tenant_visit' });
+    await db.collection('erp_notifications').createIndex({ tenantId: 1, audience: 1, createdAt: -1 }, { name: 'erp_notifications_tenant_audience_created' });
+    await db.collection('erp_notifications').createIndex({ tenantId: 1, 'audience.userId': 1, createdAt: -1 }, { sparse: true, name: 'erp_notifications_tenant_user_created' });
+    await db.collection('tenant_documents').createIndex({ tenantId: 1, 'createdBy.employeeId': 1, createdAt: -1 }, { sparse: true, name: 'tenant_documents_tenant_creator_created' });
+    await db.collection('tenant_documents').createIndex({ tenantId: 1, 'approval.status': 1 }, { sparse: true, name: 'tenant_documents_tenant_approval' });
+    await db.collection('tenant_users').createIndex({ 'telegramLink.code': 1 }, { sparse: true, name: 'tenant_users_telegramLink_code' });
+    console.log('  ✅  erp_field_visits, erp_field_days, erp_field_media, erp_notifications, field document + Telegram link lookups');
+
 
     // ── CRM: timeline, tasks, notes, opportunities ────────────────────────────────────────────────
     await db.collection('activity_timeline').createIndex(
