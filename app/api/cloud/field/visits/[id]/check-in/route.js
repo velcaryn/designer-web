@@ -5,7 +5,7 @@ import { getFieldUser, ownVisit } from '@/lib/cloud/field/auth';
 import { istDayKey, sanitizeFix, offsiteCheck, canPinFrom, GEOFENCE_M } from '@/lib/cloud/field/geo';
 import { eventTime, travelLeg, previousEvent } from '@/lib/cloud/field/metrics';
 import { sanitizeReason } from '@/lib/cloud/field/constants';
-import { VISITS, loadDay, startDay, refreshDayTotals, publicVisit } from '@/lib/cloud/field/server';
+import { DAYS, VISITS, loadDay, startDay, refreshDayTotals, publicVisit } from '@/lib/cloud/field/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,8 +16,9 @@ export const dynamic = 'force-dynamic';
  * and the leg travelled since the previous event (the last check-out, or
  * Start day). Far from the pin is allowed, with a reason, and flagged: indoor
  * GPS is often hundreds of metres out. A place with no pin is pinned from a
- * good enough fix. Only one visit may be checked in at a time, and a check-in
- * on a day never started starts it here.
+ * good enough fix. Only one visit may be checked in at a time, a check-in
+ * on a day never started starts it here, and a check-in after End day opens
+ * the day again (see below).
  *
  * 409 { code: 'reason_required', distanceM } asks the phone for a reason.
  */
@@ -85,9 +86,23 @@ export async function POST(req, context) {
 
         const r = await db.collection(VISITS).updateOne({ _id: visit._id, status: 'planned' }, { $set: set });
         if (!r.modifiedCount) return NextResponse.json({ error: 'This visit changed. Pull to refresh.' }, { status: 409 });
+
+        // A check-in after End day: the rep went on to one more place. Left
+        // ended, the day would read "Day ended" on the board while the rep is
+        // checked in, and nothing on the phone could close it. So the day opens
+        // again: End day closes it once more, attendance takes the later time,
+        // and the earlier end stays on the day as `reopened`.
+        let reopened = false;
+        if (day?.end?.at) {
+            const rd = await db.collection(DAYS).updateOne(
+                { _id: day._id, 'end.at': day.end.at },
+                { $set: { status: 'active', updatedAt: now }, $unset: { end: '' }, $push: { reopened: { at, endedAt: day.end.at, visitId: String(visit._id) } } },
+            );
+            reopened = rd.modifiedCount === 1;
+        }
         const summary = await refreshDayTotals(db, tenantId, employeeId, today);
         const fresh = await db.collection(VISITS).findOne({ _id: visit._id });
-        return NextResponse.json({ success: true, visit: publicVisit(fresh), pinned, summary });
+        return NextResponse.json({ success: true, visit: publicVisit(fresh), pinned, reopened, summary });
     } catch (err) {
         return NextResponse.json({ error: safeCloudError(err, 'POST /api/cloud/field/visits/[id]/check-in') }, { status: 500 });
     }

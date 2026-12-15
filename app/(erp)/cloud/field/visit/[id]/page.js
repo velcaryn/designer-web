@@ -4,8 +4,9 @@
  *
  * Planned: where it is, why the office wants the visit, and Check in (the
  * GPS is read on the tap; far from the place's pin, a reason is asked for).
- * In progress: a running clock and four things to record, each ticked off as
- * it is done: the person met, their visiting card, notes and the outcome.
+ * In progress: four things to record, each ticked off as it is done: the
+ * person met, their visiting card, notes and the outcome. A small running
+ * clock sits under Check out, where the eye already is when leaving.
  * Quotes and invoices can be made from here. Check out needs an outcome and
  * lands on a small celebration with the next stop one tap away.
  */
@@ -115,7 +116,7 @@ export default function FieldVisit() {
         if (!r.ok) { toast.error(r.data?.error || 'Could not check in.'); return; }
         setSheet(null);
         navigator.vibrate?.(40);
-        toast.success(r.data.pinned ? `Checked in. ${visit.place?.name} is now on the map.` : `Checked in at ${timeIST(r.data.visit?.checkIn?.at)}.`);
+        toast.success(r.data.reopened ? `Your day is open again. Checked in at ${timeIST(r.data.visit?.checkIn?.at)}.` : r.data.pinned ? `Checked in. ${visit.place?.name} is now on the map.` : `Checked in at ${timeIST(r.data.visit?.checkIn?.at)}.`);
         refresh();
         load();
     }
@@ -220,13 +221,6 @@ export default function FieldVisit() {
                     <p className="vbf-top__sub">{type.icon} {[type.label, visit.place?.area].filter(Boolean).join(' · ')}{data.isToday ? '' : ` · ${dayLabel(visit.date)}`}</p>
                 </div>
             </div>
-
-            {live && (
-                <div className="vbf-timer" role="timer" aria-live="off">
-                    <span className="vbf-timer__label">On site since {timeIST(ci?.at)}</span>
-                    <span className="vbf-timer__clock">{clock(ci?.at, now)}</span>
-                </div>
-            )}
 
             {(live || visit.status === 'completed') && (
                 <div className="vbf-facts">
@@ -395,6 +389,11 @@ export default function FieldVisit() {
                             {busy === 'out' ? 'Checking out…' : '✅ Check out'}
                         </button>
                     )}
+                    <p className="vbf-onsite" role="timer" aria-live="off">
+                        <span className="vbf-onsite__dot" aria-hidden="true" />
+                        On site <span className="vbf-onsite__clock">{clock(ci?.at, now)}</span>
+                        <span className="vbf-onsite__since">since {timeIST(ci?.at)}</span>
+                    </p>
                     {!form.outcome && <p className="vbf-cta__hint">Choose an outcome above to check out.</p>}
                     {form.outcome && !mustTypeLeft && (
                         <button type="button" className="vbf-btn vbf-btn--quiet" onClick={() => { setLeftAt(nowHHMM()); setSheet({ kind: 'left' }); }}>Left already? Enter the time you left</button>

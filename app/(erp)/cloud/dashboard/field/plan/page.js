@@ -12,7 +12,8 @@ import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, us
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical, Plus, X, Copy } from 'lucide-react';
-import { PLACE_TYPES, placeTypeOf, MAX_STOPS_PER_DAY } from '@/lib/cloud/field/constants';
+import { PLACE_TYPES, placeTypeOf, MAX_STOPS_PER_DAY, mergeLinkedPlace } from '@/lib/cloud/field/constants';
+import { firstUrl, mapsLinkKind } from '@/lib/cloud/field/mapsLink';
 import { todayIST, addDaysKey, dayIST } from '@/components/cloud-app/field/fieldUi';
 import '@/components/cloud-app/field/fieldOffice.css';
 
@@ -67,6 +68,9 @@ export default function FieldPlanner() {
     const [dialog, setDialog] = useState(null); // 'copy' | 'place'
     const [copyTo, setCopyTo] = useState([]);
     const [newPlace, setNewPlace] = useState(EMPTY_PLACE);
+    const [placeLink, setPlaceLink] = useState('');
+    const [linkPlace, setLinkPlace] = useState(null); // { pin, url } once a Google Maps link was read
+    const [readingLink, setReadingLink] = useState(false);
 
     const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
@@ -138,14 +142,39 @@ export default function FieldPlanner() {
         setDialog(null); setCopyTo([]);
     }
 
+    function closePlaceDialog() {
+        setDialog(null); setNewPlace(EMPTY_PLACE); setPlaceLink(''); setLinkPlace(null);
+    }
+
+    // A Google Maps link (the address bar, or Share in the Maps app) fills the form and pins the place.
+    async function readPlaceLink(text) {
+        const value = String(text || '').trim();
+        if (!mapsLinkKind(firstUrl(value))) { toast.error('That is not a Google Maps link.'); return; }
+        setReadingLink(true);
+        const r = await fetch('/api/cloud/erp/field/places/from-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ link: value }) });
+        const d = await r.json().catch(() => ({}));
+        setReadingLink(false);
+        if (!r.ok) { toast.error(d.error || 'Could not read that link.'); return; }
+        setNewPlace(p => mergeLinkedPlace(p, d.place));
+        setLinkPlace({ pin: Number.isFinite(d.place.lat) && Number.isFinite(d.place.lng) ? { lat: d.place.lat, lng: d.place.lng } : null, url: d.place.url || '' });
+    }
+
     async function createPlace(e) {
         e.preventDefault();
-        const r = await fetch('/api/cloud/erp/field/places', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newPlace) });
+        const body = { ...newPlace, geo: linkPlace?.pin || null, mapsUrl: linkPlace?.url || '' };
+        const r = await fetch('/api/cloud/erp/field/places', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const d = await r.json().catch(() => ({}));
+        const known = r.status === 409 && d.code === 'same_place' ? places.find(p => p._id === d.existing?._id) : null;
+        if (known) {
+            if (!past) addStop(known);
+            closePlaceDialog();
+            toast.success(`${known.name} is already a customer${past ? '' : ': added it to the plan'}.`);
+            return;
+        }
         if (!r.ok) { toast.error(d.error || 'Not added.'); return; }
         setPlaces(ps => [...ps, d.place].sort((a, b) => a.name.localeCompare(b.name)));
         if (!past) addStop(d.place);
-        setDialog(null); setNewPlace(EMPTY_PLACE);
+        closePlaceDialog();
         toast.success(`${d.place.name} added${past ? '' : ' to the plan'}.`);
     }
 
@@ -262,10 +291,22 @@ export default function FieldPlanner() {
                 </div>
             )}
             {dialog === 'place' && (
-                <div className="vfo-overlay vfo-overlay--center" onClick={e => { if (e.target === e.currentTarget) setDialog(null); }}>
+                <div className="vfo-overlay vfo-overlay--center" onClick={e => { if (e.target === e.currentTarget) closePlaceDialog(); }}>
                     <form className="vfo-dialog" role="dialog" aria-modal="true" aria-label="New place" onSubmit={createPlace}>
                         <h2 className="vfo-card__title">New place</h2>
-                        <p className="vfo-muted">Saved as a customer. Its location is pinned the first time a rep checks in there.</p>
+                        <p className="vfo-muted">Saved as a customer. Paste its Google Maps link to fill the details and put it on the map; without one, it is pinned the first time a rep checks in there.</p>
+                        <div className="vfo-linkfill">
+                            <label className="vfo-field">Google Maps link
+                                <span className="vfo-linkfill__row">
+                                    {/* type="text": a url box would block Save whenever a pasted message is more than the bare link.
+                                        The box shows the link; the whole message is read, so a name shared beside it is used. */}
+                                    <input className="vfo-input" type="text" inputMode="url" value={placeLink} onChange={e => setPlaceLink(e.target.value)} placeholder="https://maps.app.goo.gl/… or https://www.google.com/maps/place/…" autoComplete="off" spellCheck={false}
+                                        onPaste={e => { const t = e.clipboardData?.getData('text') || ''; const url = firstUrl(t); if (mapsLinkKind(url)) { e.preventDefault(); setPlaceLink(url); readPlaceLink(t); } }} />
+                                    <button type="button" className="vfo-btn" disabled={!placeLink.trim() || readingLink} onClick={() => readPlaceLink(placeLink)}>{readingLink ? 'Reading…' : 'Fill'}</button>
+                                </span>
+                            </label>
+                            {linkPlace && <p className="vfo-linkfill__ok" role="status">✓ Filled from the link{linkPlace.pin ? `, pinned at ${linkPlace.pin.lat.toFixed(5)}, ${linkPlace.pin.lng.toFixed(5)}` : ''}. Check the details below.</p>}
+                        </div>
                         <label className="vfo-field">Name *<input className="vfo-input" required value={newPlace.name} onChange={e => setNewPlace({ ...newPlace, name: e.target.value })} /></label>
                         <label className="vfo-field">Type
                             <select className="vfo-select" value={newPlace.placeType} onChange={e => setNewPlace({ ...newPlace, placeType: e.target.value })}>
@@ -278,7 +319,7 @@ export default function FieldPlanner() {
                         <label className="vfo-field">Phone<input className="vfo-input" value={newPlace.phone} onChange={e => setNewPlace({ ...newPlace, phone: e.target.value })} /></label>
                         <label className="vfo-field">Contact person<input className="vfo-input" value={newPlace.contactPerson} onChange={e => setNewPlace({ ...newPlace, contactPerson: e.target.value })} /></label>
                         <div className="vfo-tools" style={{ justifyContent: 'flex-end' }}>
-                            <button type="button" className="vfo-btn" onClick={() => setDialog(null)}>Cancel</button>
+                            <button type="button" className="vfo-btn" onClick={closePlaceDialog}>Cancel</button>
                             <button type="submit" className="vfo-btn vfo-btn--primary" disabled={!newPlace.name.trim()}>Add place</button>
                         </div>
                     </form>

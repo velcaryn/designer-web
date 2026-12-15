@@ -10,16 +10,26 @@
  *  3. Every rep route goes through getFieldUser(), every office route
  *     through permissionDenied(user, 'field').
  *  4. What a rep can be sent: no cost price from the catalog, no bank
- *     details from places, and a phone's prices never reach a document.
+ *     details from places. What a phone can set on a document: a selling
+ *     price it typed, checked and recorded beside the list price, and never
+ *     an MRP, a tax rate or a discount. An open quote is a quote only.
+ *     4c and 4d: styles that set a colour on a bare element, and dashboard
+ *     styles that would lose to the app reset. 4e: a span sized inline is
+ *     declared a box, or its size is ignored.
  *  5. The headers that let /cloud/field read the GPS and install to a home
  *     screen, declared after the site-wide ones so they win.
+ *  6. Google Maps links: what a long link says, which hosts count, and that a
+ *     short link is followed only to Google's Maps hosts (a fake fetch proves
+ *     it without a network).
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { haversineM, offsiteCheck, canPinFrom, sanitizeFix, istDayKey, istTime, isDayKey, addDays, dayKeysBetween, monthKeys, GEOFENCE_M } from '../lib/cloud/field/geo.js';
+import { haversineM, offsiteCheck, canPinFrom, sanitizeFix, istDayKey, istTime, isDayKey, addDays, dayKeysBetween, monthKeys, directionsLink, GEOFENCE_M } from '../lib/cloud/field/geo.js';
 import { eventTime, minutesBetween, travelLeg, previousEvent, daySummary, fieldReport, fullDayStreak } from '../lib/cloud/field/metrics.js';
-import { sanitizeContacts, formatMinutes, formatDistance, missingQuotePrices, unpricedQuoteMessage } from '../lib/cloud/field/constants.js';
+import { sanitizeContacts, formatMinutes, formatDistance, missingQuotePrices, unpricedQuoteMessage, repPrice, MAX_REP_PRICE, guessPlaceType, mergeLinkedPlace, sanitizeNewPlace, placeLocationFields, isSamePlace } from '../lib/cloud/field/constants.js';
+import { firstUrl, mapsLinkKind, parseMapsUrl, sanitizePin, sanitizeMapsUrl, guessArea, textBesideUrl } from '../lib/cloud/field/mapsLink.js';
+import { resolveMapsLink } from '../lib/cloud/field/mapsResolve.js';
 import { fieldSessionMayCall } from '../lib/cloud/field/fence.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -27,6 +37,18 @@ const failures = [];
 const check = (ok, msg) => { if (!ok) failures.push(msg); };
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
 const read = (p) => readFileSync(join(root, p), 'utf8');
+/** A selector list split at its top-level commas (":where(a, b)" stays whole). */
+function splitSelectors(list) {
+    const out = [];
+    let depth = 0, cur = '';
+    for (const ch of String(list)) {
+        if (ch === '(') depth++;
+        else if (ch === ')') depth--;
+        if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; } else cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+}
 
 // ── 1. Arithmetic ───────────────────────────────────────────────────────────
 {
@@ -121,7 +143,33 @@ const read = (p) => readFileSync(join(root, p), 'utf8');
     // an invoice waits for the office, which prices it.
     check(JSON.stringify(missingQuotePrices('Quote', [{ name: 'A', price: 0 }, { name: 'B', price: 12.5 }, { name: 'C' }])) === '["A","C"]', 'quote prices: an item with no price is not caught');
     check(missingQuotePrices('Invoice', [{ name: 'A', price: 0 }]).length === 0, 'quote prices: an invoice, which the office prices, is refused');
-    check(/^A has no selling price yet/.test(unpricedQuoteMessage(['A'])) && /^A, B and 1 more have/.test(unpricedQuoteMessage(['A', 'B', 'C'])), 'quote prices: the message names the items wrongly');
+    check(/^Enter a selling price for A\. /.test(unpricedQuoteMessage(['A'])) && /^Enter a selling price for A, B and 1 more\. /.test(unpricedQuoteMessage(['A', 'B', 'C'])), 'quote prices: the message names the items wrongly');
+
+    // A selling price the rep typed: blank means the list price; anything
+    // typed must be a real amount, or the route refuses it rather than
+    // quietly using the list price.
+    const given = (v) => repPrice(v).given, value = (v) => repPrice(v).value;
+    check([null, undefined, '', '   '].every(v => !given(v)), 'rep price: an empty box is read as a typed price');
+    check(value('₹ 1,250.50') === 1250.5 && value(12.3456) === 12.35 && value('0.5') === 0.5, 'rep price: an amount is not read or rounded to the paisa');
+    check([0, '0', -5, '-5', 'abc', '12abc', true, {}, Infinity, MAX_REP_PRICE + 1].every(v => given(v) && value(v) === null), 'rep price: zero, a negative, a non-number or an absurd amount is accepted');
+    check(value(MAX_REP_PRICE) === MAX_REP_PRICE, 'rep price: the largest allowed amount is refused');
+
+    // A place's type from its name, and a form filled from a Maps link.
+    check(guessPlaceType('Kauvery Hospital Tirunelveli') === 'hospital' && guessPlaceType('Shifa Nursing Home') === 'hospital', 'place type: a hospital name is not read as a hospital');
+    check(guessPlaceType('Aarthi Scans & Diagnostics') === 'clinic' && guessPlaceType('Sri Ram Polyclinic') === 'clinic', 'place type: a clinic name is not read as a clinic');
+    check(guessPlaceType('Sri Ram Medicals') === 'pharmacy' && guessPlaceType('Apollo Pharmacy') === 'pharmacy', 'place type: a pharmacy name is not read as a pharmacy');
+    check(guessPlaceType('Dr. Ravi') === 'doctor' && guessPlaceType('Dr Ravi') === 'doctor' && guessPlaceType('Murugan Stores') === null && guessPlaceType('Hospitality Suites') === null, 'place type: a doctor, or a name that says nothing, is read wrongly');
+    const linked = { name: 'Kauvery Hospital Tirunelveli', address: 'N Bypass Rd, Vannarpettai, Tirunelveli', area: 'Vannarpettai' };
+    const blank = { name: '', address: '', area: '', placeType: 'clinic', phone: '0462' };
+    const m1 = mergeLinkedPlace(blank, linked);
+    check(m1.name === linked.name && m1.address === linked.address && m1.area === 'Vannarpettai' && m1.placeType === 'hospital' && m1.phone === '0462', 'maps link: an empty form is not filled from the link (or the phone typed is lost)');
+    check(mergeLinkedPlace({ ...blank, name: 'kauvery' }, linked).name === linked.name, 'maps link: part of the name typed is not completed from the link');
+    // A place typed in twice is one customer; two branches in different areas are two.
+    check(isSamePlace({ name: 'Sri ram' }, { name: 'Sri Ram' }) && isSamePlace({ name: 'Sri. Ram ' }, { name: 'sri ram', area: 'Junction' }) && isSamePlace({ name: 'Dr Ravi', area: 'KTC Nagar' }, { name: 'Dr. Ravi', area: 'ktc nagar' }), 'same place: a name typed again with other case, spacing or dots is a new customer');
+    check(!isSamePlace({ name: 'Apollo Pharmacy', area: 'Palayamkottai' }, { name: 'Apollo Pharmacy', area: 'Junction' }) && !isSamePlace({ name: 'Sri Ram Hospital' }, { name: 'Sri Ram' }) && !isSamePlace({ name: '' }, { name: '' }) && !isSamePlace({ name: '...' }, { name: '-' }), 'same place: different places are taken for one');
+    check(isSamePlace({ name: 'ஸ்ரீ ராம் மருத்துவமனை' }, { name: 'ஸ்ரீ  ராம் மருத்துவமனை' }), 'same place: a name in Tamil is not compared');
+    const kept = mergeLinkedPlace({ ...blank, name: 'City Clinic', address: 'Door 5, Main Rd', area: 'Junction' }, linked);
+    check(kept.name === 'City Clinic' && kept.address === 'Door 5, Main Rd' && kept.area === 'Junction' && kept.placeType === 'clinic', 'maps link: what the rep typed is overwritten by the link');
 }
 
 // ── 2. The fence ────────────────────────────────────────────────────────────
@@ -184,8 +232,21 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     check(!/bankDetails/.test(places.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')), 'field places: bank details are read or sent');
     check(/projection:/.test(places), 'field places: the client read has no projection');
     const docs = read('app/api/cloud/field/documents/route.js');
-    check(!/\bl\.(unitPrice|price|rate|mrp|taxRate|discountPct)\b/.test(docs), 'field documents: a line price, MRP, tax or discount is taken from the phone');
-    check(/unitPrice: perLineUnit\(item, item\.defaultUnitPrice, unit\)/.test(docs), 'field documents: line prices are not built from the catalog');
+    check(!/\bl\.(unitPrice|listPrice|rate|mrp|taxRate|tax|gst\w*|discount\w*|freeQty)\b/.test(docs), 'field documents: an MRP, tax, discount or list price is taken from the phone');
+    // The one price a phone may send is the selling price it typed, and only through repPrice().
+    check((docs.match(/\bl\.price\b/g) || []).length === 1 && /const typed = repPrice\(l\.price\);/.test(docs), 'field documents: a typed price is read without repPrice()');
+    check(/typed\.given && typed\.value === null\) return NextResponse\.json\([^\n]*status: 400/.test(docs), 'field documents: a typed price that is not a real amount is not refused');
+    check(/const listPrice = perLineUnit\(item, item\.defaultUnitPrice, unit\);/.test(docs) && /const unitPrice = typed\.given \? typed\.value : listPrice;/.test(docs), 'field documents: an empty price box does not fall back to the catalog price');
+    check(/repPrices\.push\(\{[^}]*listPrice[^}]*price: unitPrice/.test(docs) && /\.\.\.\(repPrices\.length \? \{ repPrices \} : \{\}\)/.test(docs), 'field documents: a price the rep set is not recorded beside the list price for the office');
+    // An open quote is a quote with no customer, asked for in so many words. An invoice always has one.
+    check(/const openQuote = docType === 'Quote' && !body\.clientId && body\.openQuote === true;/.test(docs), 'field documents: an open quote is allowed for something other than a quote, or without being asked for');
+    check(/if \(!openQuote && !client\) return NextResponse\.json\(/.test(docs), 'field documents: a document other than an open quote can be made with no customer');
+    // A place typed in again must not become a second customer, on the phone or in the planner.
+    for (const f of ['app/api/cloud/field/visits/route.js', 'app/api/cloud/erp/field/places/route.js']) {
+        const src = read(f);
+        const lookup = src.indexOf('await findSamePlace(db, '), insert = src.indexOf("collection('tenant_clients').insertOne(");
+        check(lookup > -1 && insert > lookup, `${f}: a new place is saved without looking for the customer it already is (findSamePlace)`);
+    }
     check(/createDocument\(db, \{/.test(docs), 'field documents: not created through lib/cloud/invoice/create.js');
     check(/missingQuotePrices\(docType, [^\n]*\n[^\n]*status: 400[\s\S]*createDocument\(db, \{/.test(docs), 'field documents: a quote with an unpriced item is not refused before it is created');
     check(/status: docType === 'Invoice' \? 'draft' : 'sent'/.test(docs), 'field documents: an invoice from the field is not held as a draft for approval');
@@ -205,17 +266,67 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     // styled .vbf-btn--primary came out dark on purple. A colour set on a bare
     // element under the app's scope must go through :where(), which keeps it at
     // one class so the component classes after it still win.
-    for (const [file, scope] of [['components/field/field.css', 'vbf'], ['components/cloud-app/field/fieldOffice.css', 'vfo']]) {
+    for (const [file, scope] of [['components/field/field.css', '\\.vbf'], ['components/cloud-app/field/fieldOffice.css', '\\.vc-app\\s+\\.vfo']]) {
         const css = read(file).replace(/\/\*[\s\S]*?\*\//g, '');
         for (const [, sel, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
             if (!/(^|[;\s])color\s*:/.test(body)) continue;
-            for (const one of sel.split(',').map(x => x.trim())) {
-                if (new RegExp(`^\\.${scope}\\s+(a|p|span|li|button|h[1-6])\\b`).test(one)) {
-                    check(false, `${file}: "${one}" sets a colour on a bare element at (0,1,1) and outranks the component classes; write .${scope} :where(...)`);
+            for (const one of splitSelectors(sel)) {
+                if (new RegExp(`^${scope}\\s+(a|p|span|li|button|h[1-6])\\b`).test(one)) {
+                    check(false, `${file}: "${one}" sets a colour on a bare element and outranks the component classes; wrap the element in :where(...)`);
                 }
             }
         }
     }
+}
+
+// ── 4d. Dashboard styles outrank the app reset ──────────────────────────────
+{
+    // components/ui/app-reset.css sets .vc-app button:where(...) { background-
+    // color: transparent; color: inherit } at (0,1,1). A one-class rule such as
+    // .vfo-btn--primary is (0,1,0) and loses, so the dashboard's buttons came
+    // out white until hovered. Every selector in these files starts with
+    // .vc-app and then the file's own class: (0,2,0) or more, which wins, and
+    // never reaches past the file's own components.
+    for (const [file, prefix] of [['components/cloud-app/field/fieldOffice.css', 'vfo'], ['components/cloud-app/notify/bell.css', 'vbell'], ['components/cloud-app/config/fieldAlerts.css', 'vfa']]) {
+        const css = read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
+        let selectors = 0;
+        for (const [, prelude] of css.matchAll(/([^{}]+)\{/g)) {
+            if (prelude.trim().startsWith('@')) continue;
+            for (const sel of splitSelectors(prelude)) {
+                selectors++;
+                if (!new RegExp(`^\\.vc-app\\s+\\.${prefix}(?:-[\\w-]+)?(?![\\w-])`).test(sel)) check(false, `${file}: "${sel}" must start with ".vc-app .${prefix}", or components/ui/app-reset.css outranks it (or it styles more than its own components)`);
+            }
+        }
+        check(selectors > 5, `${file}: no rules found, so 4d is not reading it`);
+    }
+}
+
+// ── 4e. A sized span is a box ───────────────────────────────────────────────
+{
+    // The board's meter fill is a <span> inside a <span>, sized by an inline
+    // width. An inline element ignores width and height, so the bar never
+    // filled and every rep read as nothing done, in every theme, until the
+    // fill was made a block. A span sized inline must be declared a box.
+    const css = ['components/field/field.css', 'components/cloud-app/field/fieldOffice.css']
+        .map(f => read(f).replace(/\/\*[\s\S]*?\*\//g, '')).join('\n');
+    const files = [];
+    const walk = (d) => {
+        for (const name of readdirSync(d)) {
+            const p = join(d, name);
+            if (statSync(p).isDirectory()) walk(p);
+            else if (name.endsWith('.js')) files.push(p);
+        }
+    };
+    for (const d of ['components/field', 'components/cloud-app/field', 'app/(erp)/cloud/field', 'app/(erp)/cloud/dashboard/field']) walk(join(root, d));
+    let sized = 0;
+    for (const f of files) {
+        for (const [, cls] of readFileSync(f, 'utf8').matchAll(/<span\s+className="([\w-]+)[^"]*"\s+style=\{\{\s*(?:width|height)\s*:/g)) {
+            sized++;
+            const rules = [...css.matchAll(new RegExp(`\\.${cls}(?![\\w-])[^{}]*\\{([^{}]*)\\}`, 'g'))].map(m => m[1]).join(';');
+            check(/display\s*:\s*(block|inline-block|flex|inline-flex|grid)\b/.test(rules), `${relative(root, f)}: <span class="${cls}"> is sized inline, but .${cls} is not a block, so the browser ignores the size`);
+        }
+    }
+    check(sized > 0, '4e found no sized spans, so it is not reading the components');
 }
 
 // ── 5. Headers ──────────────────────────────────────────────────────────────
@@ -230,9 +341,112 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     check(cfg.indexOf("source: '/cloud/field', headers: FIELD_HEADERS") > -1, 'next.config.mjs: /cloud/field itself has no field headers');
 }
 
+// ── 6. Google Maps links ────────────────────────────────────────────────────
+{
+    // What a long link says. The pin is !3d!4d (the place), never the @ map
+    // centre when both are there; an embed has them the other way round.
+    const PLACE = 'https://www.google.com/maps/place/Kauvery+Hospital+Tirunelveli/@8.73,77.72,15z/data=!4m6!3m5!1s0x3b0411:0x9c1f!8m2!3d8.7336179!4d77.7229201!16s%2Fg%2F11c1qz';
+    const place = parseMapsUrl(PLACE);
+    check(place?.name === 'Kauvery Hospital Tirunelveli' && place.lat === 8.733618 && place.lng === 77.72292, 'maps link: a place link is not read, or the map centre is taken for the pin');
+    const embed = parseMapsUrl('https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3943.1!2d77.720439!3d8.733672!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3b0411%3A0x9c1f!2sKauvery%20Hospital%20Tirunelveli!5e0!3m2!1sen!2sin!4v1');
+    check(embed?.name === 'Kauvery Hospital Tirunelveli' && embed.lat === 8.733672 && embed.lng === 77.720439, 'maps link: an embed link is not read (!2d is the longitude, !3d the latitude)');
+    const query = parseMapsUrl('https://maps.google.com/?q=Shifa+Hospital,+Trivandrum+Rd,+Palayamkottai,+Tirunelveli,+Tamil+Nadu+627002');
+    check(query?.name === 'Shifa Hospital' && query.address === 'Trivandrum Rd, Palayamkottai, Tirunelveli, Tamil Nadu 627002' && query.area === 'Palayamkottai' && query.lat === null, 'maps link: a search link is not split into name, address and area');
+    const coords = parseMapsUrl('https://www.google.com/maps?q=8.7139,77.7567');
+    check(coords?.lat === 8.7139 && coords.lng === 77.7567 && coords.name === '', 'maps link: a dropped pin (?q=lat,lng) is not read');
+    const dms = parseMapsUrl("Here: https://www.google.com/maps/place/8%C2%B043'59.1%22N+77%C2%B043'22.5%22E.");
+    check(dms?.lat === 8.733083 && dms.lng === 77.722917 && dms.name === '', "maps link: a pin named 8°43'59.1\"N is not read (or the ' cuts the link short)");
+    const dir = parseMapsUrl('https://www.google.com/maps/dir/Current+Location/Kauvery+Hospital,+Tirunelveli/@8.70,77.70,13z');
+    check(dir?.name === 'Kauvery Hospital' && dir.lat === null, 'maps link: a directions link pins the middle of the route');
+    check(parseMapsUrl('https://www.google.com/maps/search/hospitals/@8.70,77.70,14z')?.lat == null, 'maps link: a search link pins the middle of the results');
+    check(parseMapsUrl('https://www.google.com/maps/@8.7139,77.7567,17z')?.lat === 8.7139, 'maps link: a bare map view is not pinned at its centre');
+    check(parseMapsUrl('https://www.google.com/maps') === null && parseMapsUrl('https://example.com/maps/place/X') === null && parseMapsUrl('') === null, 'maps link: a link with nothing in it, or not from Google, is read');
+    check(guessArea('Trivandrum Rd, Palayamkottai, Tirunelveli, Tamil Nadu 627002') === 'Palayamkottai' && guessArea('Junction, Tirunelveli, Tamil Nadu 627001, India') === 'Junction' && guessArea('Tirunelveli') === '' && guessArea('2/11, Tirunelveli') === '' && guessArea('N Bypass Rd, Vannarpettai') === '' && guessArea('N Bypass Rd, Tirunelveli, Tamil Nadu 627003') === '', 'maps link: the area is guessed wrongly');
+    const shared = textBesideUrl('Kauvery Hospital Tirunelveli\nN Bypass Rd, Vannarpettai\nhttps://maps.app.goo.gl/AbC123');
+    check(shared.name === 'Kauvery Hospital Tirunelveli' && shared.address === 'N Bypass Rd, Vannarpettai', 'maps link: the name and address shared beside a link are lost');
+    check(firstUrl('Kauvery\nhttps://maps.app.goo.gl/AbC123?g_st=iw).') === 'https://maps.app.goo.gl/AbC123?g_st=iw', 'maps link: the link is not cut out of a shared message');
+
+    // Which hosts count. The resolver fetches only what is 'short'.
+    const kinds = {
+        'https://maps.app.goo.gl/AbC123': 'short', 'https://goo.gl/maps/7pB8QkZy6f4DC5yw8': 'short',
+        'https://www.google.com/maps/place/X': 'long', 'https://www.google.co.in/maps?q=X': 'long', 'https://maps.google.com/?q=X': 'long', 'https://google.com/maps/@1,2,3z': 'long',
+        'https://goo.gl/AbC123': null, 'https://maps.app.goo.gl.evil.com/x': null, 'https://maps.app.goo.gl@evil.com/x': null, 'https://evil.com/maps.app.goo.gl/x': null,
+        'https://maps.app.goo.gl:8443/x': null, 'https://user:pw@maps.app.goo.gl/x': null, 'https://www.google.com/search?q=x': null, 'https://www.google.com/url?q=https://evil.com': null,
+        'http://169.254.169.254/latest/meta-data/': null, 'javascript:alert(1)': null, 'file:///etc/passwd': null, '': null,
+    };
+    for (const [url, want] of Object.entries(kinds)) check(mapsLinkKind(url) === want, `maps link: ${url || '(empty)'} is ${mapsLinkKind(url)}, expected ${want}`);
+    check(sanitizeMapsUrl('see https://maps.app.goo.gl/AbC123.') === 'https://maps.app.goo.gl/AbC123' && sanitizeMapsUrl('https://evil.com/x') === '' && sanitizeMapsUrl(`https://www.google.com/maps/place/${'x'.repeat(1000)}`) === '', 'maps link: a stored link is not limited to a Google Maps link of sensible length');
+    check(sanitizePin({ lat: '8.7336179', lng: '77.7229201' })?.lat === 8.733618 && sanitizePin({ lat: 0, lng: 0 }) === null && sanitizePin({ lat: 91, lng: 0 }) === null && sanitizePin({ lat: 'x', lng: 1 }) === null && sanitizePin('8,77') === null, 'maps link: a pin is not checked and rounded');
+    const fromForm = sanitizeNewPlace({ name: 'X', geo: { lat: 95, lng: 1 }, mapsUrl: 'https://evil.com/maps' });
+    check(fromForm.geo === null && fromForm.mapsUrl === '', 'maps link: a new place keeps a bad pin or a link that is not Google Maps');
+    const loc = placeLocationFields(sanitizeNewPlace({ name: 'X', geo: { lat: 8.7336, lng: 77.7229 }, mapsUrl: 'https://maps.app.goo.gl/AbC123' }));
+    check(loc.geo?.source === 'maps_link' && loc.geo.accuracy === null && loc.mapsUrl === 'https://maps.app.goo.gl/AbC123' && Object.keys(placeLocationFields(sanitizeNewPlace({ name: 'X' }))).length === 0, 'maps link: a new place does not record where its pin came from');
+    check(directionsLink({ name: 'X', mapsUrl: 'https://maps.app.goo.gl/AbC123' }) === 'https://maps.app.goo.gl/AbC123', 'directions: a place made from a Maps link does not open that link');
+    check(!directionsLink({ name: 'X', mapsUrl: 'https://www.google.com/url?q=https://evil.com' }).includes('evil') && !directionsLink({ name: 'X', mapsUrl: 'javascript:alert(1)' }).includes('javascript'), 'directions: a stored link that is not Google Maps is opened');
+    check(directionsLink({ geo: { lat: 8.7, lng: 77.7 }, mapsUrl: 'https://maps.app.goo.gl/AbC123' }).endsWith('destination=8.7,77.7'), 'directions: a pin no longer comes before the link');
+}
+
+// ── 6b. The resolver, against a fake Google ─────────────────────────────────
+{
+    const SHORT = 'https://maps.app.goo.gl/AbC123';
+    const LONG = 'https://www.google.com/maps/place/Kauvery+Hospital+Tirunelveli/@8.73,77.72,15z/data=!3m1!4b1!4m6!3m5!1s0x3b0411:0x9c1f!8m2!3d8.7336179!4d77.7229201';
+    // answer(url, n) gives { status, location?, body? } for the n-th request.
+    const fake = (answer) => {
+        const calls = [];
+        const fn = async (url, opts) => {
+            calls.push({ url, redirect: opts?.redirect });
+            const r = answer(url, calls.length);
+            return { status: r.status, ok: r.status >= 200 && r.status < 300, headers: { get: (k) => (String(k).toLowerCase() === 'location' ? r.location ?? null : null) }, text: async () => r.body ?? '' };
+        };
+        fn.calls = calls;
+        return fn;
+    };
+    const onlyShortHosts = (f) => f.calls.every(c => /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//.test(c.url) && c.redirect === 'manual');
+
+    const ok = fake(() => ({ status: 302, location: LONG }));
+    const r1 = await resolveMapsLink(`Kauvery\n${SHORT}`, { fetchImpl: ok });
+    check(r1?.name === 'Kauvery Hospital Tirunelveli' && r1.lat === 8.733618 && r1.url === LONG && ok.calls.length === 1 && onlyShortHosts(ok), 'resolver: a short link is not followed once, by hand, to the long one');
+
+    const internal = fake(() => ({ status: 302, location: 'http://169.254.169.254/latest/meta-data/' }));
+    check(await resolveMapsLink(SHORT, { fetchImpl: internal }) === null && internal.calls.length === 1, 'resolver: a redirect off Google Maps is followed (it must stop, unfetched)');
+    const consent = fake(() => ({ status: 302, location: `https://consent.google.com/m?continue=${encodeURIComponent(LONG)}&gl=IN` }));
+    const r2 = await resolveMapsLink(SHORT, { fetchImpl: consent });
+    check(r2?.lat === 8.733618 && consent.calls.length === 1, 'resolver: a consent page is fetched, or its continue address is not read');
+    const consentOut = fake(() => ({ status: 302, location: `https://consent.google.com/m?continue=${encodeURIComponent('https://evil.com/maps/place/X')}` }));
+    check(await resolveMapsLink(SHORT, { fetchImpl: consentOut }) === null && consentOut.calls.length === 1, 'resolver: a consent page leading off Google Maps is followed');
+    const loop = fake((url, n) => ({ status: 302, location: `https://maps.app.goo.gl/hop${n}` }));
+    check(await resolveMapsLink(SHORT, { fetchImpl: loop }) === null && loop.calls.length <= 4 && onlyShortHosts(loop), `resolver: a redirect loop is not cut off (${loop.calls.length} requests)`);
+    const page = fake(() => ({ status: 200, body: `<html><a href="${LONG.replace(/&/g, '&amp;')}">Open</a> <a href="https://evil.com/maps/place/Y">x</a></html>` }));
+    const r3 = await resolveMapsLink(SHORT, { fetchImpl: page });
+    check(r3?.lat === 8.733618 && page.calls.length === 1, 'resolver: a short link that answers with a page is not read from the page');
+    const gone = fake(() => ({ status: 404 }));
+    check(await resolveMapsLink(SHORT, { fetchImpl: gone }) === null, 'resolver: a dead link gives a place');
+    const never = fake(() => ({ status: 302, location: LONG }));
+    const r4 = await resolveMapsLink(`${LONG} `, { fetchImpl: never });
+    check(r4?.lat === 8.733618 && never.calls.length === 0, 'resolver: a long link is fetched instead of read');
+    check(await resolveMapsLink('https://evil.com/x', { fetchImpl: never }) === null && await resolveMapsLink('no link here', { fetchImpl: never }) === null && never.calls.length === 0, 'resolver: a link that is not Google Maps is fetched');
+    const huge = fake(() => ({ status: 302, location: `${LONG}!${'1sx'.repeat(400)}` }));
+    const r5 = await resolveMapsLink(SHORT, { fetchImpl: huge });
+    check(r5?.lat === 8.733618 && r5.url === SHORT, 'resolver: a long link too big to keep is stored instead of the short one');
+    const pinOnly = fake(() => ({ status: 302, location: 'https://www.google.com/maps?q=8.7336,77.7229' }));
+    const r6 = await resolveMapsLink(`Kauvery Hospital Tirunelveli\nN Bypass Rd, Vannarpettai\n${SHORT}`, { fetchImpl: pinOnly });
+    check(r6?.name === 'Kauvery Hospital Tirunelveli' && r6.address === 'N Bypass Rd, Vannarpettai' && r6.area === '' && r6.lat === 8.7336, 'resolver: the name shared beside a link is not used when the link has none');
+    let threw = false;
+    try { await resolveMapsLink(SHORT, { fetchImpl: async () => { throw new Error('offline'); } }); } catch { threw = true; }
+    check(threw, 'resolver: a network failure is swallowed inside the resolver (the routes, not it, fail open)');
+
+    // Both routes: limited per user, and Google failing never fails the form.
+    for (const f of ['app/api/cloud/field/places/from-link/route.js', 'app/api/cloud/erp/field/places/from-link/route.js']) {
+        const src = read(f);
+        check(/await rateLimitBy\(String\([^)]*\.sub\), 'maps-link', LIMITS\.mapsLink\)/.test(src), `${f}: not rate-limited per user`);
+        check(/resolveMapsLink\(text\)\.catch\(\(\) => null\)/.test(src), `${f}: a Google failure is not turned into "type the details instead"`);
+    }
+    check(/mapsLink: \{ max: \d+, windowMs: /.test(read('lib/rateLimit.js')), 'lib/rateLimit.js: LIMITS.mapsLink is missing');
+}
+
 if (failures.length) {
     console.error(`check:field - ${failures.length} problem(s):`);
     for (const f of failures.slice(0, 40)) console.error(`  - ${f}`);
     process.exit(1);
 }
-console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads, field headers)');
+console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads and prices, open quotes, scoped styles, sized spans, field headers, Maps links and the resolver)');

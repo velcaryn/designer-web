@@ -52,8 +52,10 @@ export default function SimulateLocation() {
 
     return (
         <>
-            <button type="button" className={`vbf-sim-fab${current ? ' is-on' : ''}`} onClick={() => setOpen(true)} aria-label="Simulate location (testing only)">
-                🧪 {current ? (current.label || 'Simulated') : 'Real GPS'}
+            <button type="button" className={`vbf-sim-bar${current ? ' is-on' : ''}`} onClick={() => setOpen(true)} aria-label="Simulate location (testing only)">
+                <span aria-hidden="true">🧪</span>
+                <span className="vbf-sim-bar__text">Testing location: <strong>{current ? (current.label || 'Simulated') : 'Real GPS'}</strong></span>
+                <span className="vbf-sim-bar__go">Change</span>
             </button>
             {open && (
                 <div className="vbf-sheet-wrap" role="dialog" aria-modal="true" aria-label="Simulate location" onClick={e => { if (e.target === e.currentTarget) setOpen(false); }}>

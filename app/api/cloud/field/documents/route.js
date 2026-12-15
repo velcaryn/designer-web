@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { safeCloudError } from '@/lib/cloudAuth';
 import { getFieldUser, ownVisit } from '@/lib/cloud/field/auth';
 import { istDayKey } from '@/lib/cloud/field/geo';
-import { sanitizeNotes, formatRupees, missingQuotePrices, unpricedQuoteMessage } from '@/lib/cloud/field/constants';
+import { sanitizeNotes, formatRupees, missingQuotePrices, unpricedQuoteMessage, repPrice, OPEN_QUOTE_LABEL } from '@/lib/cloud/field/constants';
 import { VISITS, visitableClient } from '@/lib/cloud/field/server';
 import { createDocument, createdByOf } from '@/lib/cloud/invoice/create';
 import { unitChoices, perLineUnit } from '@/lib/cloud/inventory/units';
@@ -16,7 +16,7 @@ function publicDoc(d) {
     return {
         _id: String(d._id), docType: d.docType, docNumber: d.docNumber || null, status: d.status,
         approval: d.approval?.status || null, sentBackNote: d.approval?.note || '',
-        customer: d.customer?.name || '', grandTotal: d.grandTotal || 0, lines: (d.lineItems || []).length,
+        customer: d.customer?.name || '', openQuote: !!d.openQuote, grandTotal: d.grandTotal || 0, lines: (d.lineItems || []).length,
         visitId: d.visitId || null, createdAt: d.createdAt, issuedAt: d.issuedAt || null,
         link: issued ? `/cloud/doc/${encodeURIComponent(d.docNumber)}/${d.secretKey}` : null,
         pdf: issued ? `/api/cloud/documents/${d._id}/pdf?key=${d.secretKey}` : null,
@@ -31,7 +31,7 @@ export async function GET(req) {
         const { user, db, employeeId } = ctx;
         const docs = await db.collection('tenant_documents').find(
             { tenantId: user.tenantId, 'createdBy.employeeId': employeeId, 'createdBy.via': 'field' },
-            { projection: { docType: 1, docNumber: 1, status: 1, approval: 1, customer: 1, grandTotal: 1, lineItems: 1, visitId: 1, createdAt: 1, issuedAt: 1, secretKey: 1 } },
+            { projection: { docType: 1, docNumber: 1, status: 1, approval: 1, customer: 1, openQuote: 1, grandTotal: 1, lineItems: 1, visitId: 1, createdAt: 1, issuedAt: 1, secretKey: 1 } },
         ).sort({ createdAt: -1 }).limit(100).toArray();
         return NextResponse.json({ documents: docs.map(publicDoc) });
     } catch (err) {
@@ -41,16 +41,21 @@ export async function GET(req) {
 
 /**
  * POST /api/cloud/field/documents
- *   { docType: 'Quote' | 'Invoice', clientId, visitId?, lines: [{ itemId, qty, unit }], notes? }
+ *   { docType: 'Quote' | 'Invoice', clientId | openQuote: true, visitId?,
+ *     lines: [{ itemId, qty, unit, price? }], notes? }
  *
- * Everything that matters is taken from the records, not the phone: the
- * customer's name, address, GSTIN and licences from the client record; each
- * line's name, HSN, MRP, GST and price from the catalog at its list price.
- * Then it goes through the same create path as the dashboard.
+ * The records decide everything but the selling price: the customer's name,
+ * address, GSTIN and licences from the client record; each line's name, HSN,
+ * MRP and GST from the catalog. The price is the list price unless the rep
+ * typed one (per the line's unit, before GST), which is checked by repPrice()
+ * and recorded on the document as repPrices, with the list price beside it,
+ * so the office sees every price a rep set. Then it goes through the same
+ * create path as the dashboard.
  *
- * A quote is issued and numbered at once. An invoice is saved as a draft
- * waiting for an admin's approval: no number, no stock out, no voucher until
- * an admin issues it from the Documents screen.
+ * A quote is issued and numbered at once. With openQuote and no customer it
+ * is addressed to nobody: the company's details, the items and the prices.
+ * An invoice is saved as a draft waiting for an admin's approval: no number,
+ * no stock out, no voucher until an admin issues it from Documents.
  */
 export async function POST(req) {
     try {
@@ -61,8 +66,10 @@ export async function POST(req) {
         const body = await req.json().catch(() => ({}));
         const docType = body.docType === 'Invoice' ? 'Invoice' : 'Quote';
 
-        const client = await visitableClient(db, tenantId, body.clientId);
-        if (!client) return NextResponse.json({ error: 'Choose a customer.' }, { status: 400 });
+        // A quote may go to nobody in particular; an invoice always has a buyer.
+        const openQuote = docType === 'Quote' && !body.clientId && body.openQuote === true;
+        const client = openQuote ? null : await visitableClient(db, tenantId, body.clientId);
+        if (!openQuote && !client) return NextResponse.json({ error: docType === 'Invoice' ? 'An invoice needs a customer. Choose one.' : 'Choose a customer, or make it an open quote.' }, { status: 400 });
 
         let visit = null;
         if (body.visitId) {
@@ -76,6 +83,7 @@ export async function POST(req) {
         const items = ids.length ? await db.collection('tenant_products').find({ tenantId, itemId: { $in: ids } }).toArray() : [];
         const byId = new Map(items.map(i => [i.itemId, i]));
         const lineItems = [];
+        const repPrices = [];
         for (const l of raw) {
             const item = byId.get(String(l?.itemId || ''));
             if (!item) return NextResponse.json({ error: 'An item on this order is no longer in the catalog.' }, { status: 400 });
@@ -83,10 +91,17 @@ export async function POST(req) {
             if (!Number.isFinite(qty) || qty <= 0 || qty > 1000000) return NextResponse.json({ error: `Enter a quantity for ${item.name}.` }, { status: 400 });
             const units = unitChoices(item);
             const unit = units.includes(l.unit) ? l.unit : units[0];
+            const listPrice = perLineUnit(item, item.defaultUnitPrice, unit);
+            const typed = repPrice(l.price);
+            if (typed.given && typed.value === null) return NextResponse.json({ error: `Check the price of ${item.name}: enter an amount above zero.` }, { status: 400 });
+            const unitPrice = typed.given ? typed.value : listPrice;
+            if (typed.given && Math.abs(unitPrice - listPrice) >= 0.005) {
+                repPrices.push({ itemId: item.itemId, product: item.name, unit, listPrice: Math.round(listPrice * 100) / 100, price: unitPrice });
+            }
             lineItems.push({
                 itemId: item.itemId, product: item.name, hsnCode: item.hsnCode || '', manufacturer: item.manufacturer || '', pack: item.pack || '',
                 qty: Math.round(qty * 1000) / 1000, unit,
-                unitPrice: perLineUnit(item, item.defaultUnitPrice, unit),
+                unitPrice,
                 mrp: perLineUnit(item, item.mrp, unit),
                 taxRate: Number.isFinite(Number(item.taxRate)) ? Number(item.taxRate) : 18,
             });
@@ -103,16 +118,18 @@ export async function POST(req) {
             version: 'v2',
             docType,
             status: docType === 'Invoice' ? 'draft' : 'sent',
-            customer: {
+            customer: client ? {
                 name: client.name, company: client.company || '', phone: client.phone || '', email: client.email || '',
                 address: client.address || '', gstin: client.gstin || '', drugLicenceNo: client.drugLicenceNo || '', registrationNo: client.registrationNo || '',
-            },
+            } : {},
             shippingAddress: { sameAsBilling: true },
             lineItems,
             notes: sanitizeNotes(body.notes),
         };
         const extra = {
-            clientId: String(client._id),
+            clientId: client ? String(client._id) : null,
+            ...(openQuote ? { openQuote: true } : {}),
+            ...(repPrices.length ? { repPrices } : {}),
             visitId: visit ? String(visit._id) : null,
             ...(docType === 'Invoice' ? { approval: { status: 'pending', requestedAt: new Date(), requestedBy: createdByOf(user, 'field') } } : {}),
         };
@@ -126,12 +143,26 @@ export async function POST(req) {
                 $set: { updatedAt: new Date() },
             });
         }
+        // Prices the rep set, in words the office can act on.
+        const below = repPrices.filter(p => p.listPrice > 0 && p.price < p.listPrice).length;
+        const priced = repPrices.length
+            ? ` ${repPrices.length} price${repPrices.length === 1 ? '' : 's'} set by ${employee.name}${below ? `, ${below} below the list price` : ''}.`
+            : '';
         if (docType === 'Invoice') {
             await notify(db, {
                 tenantId, audience: 'admins', kind: 'invoice_pending',
                 title: `🧾 ${employee.name} sent an invoice for approval`,
-                body: `${client.name} · ${lineItems.length} item${lineItems.length === 1 ? '' : 's'} · ${unpricedCount ? `${unpricedCount} without a price, to set when you issue it` : formatRupees(doc.grandTotal)}. Open it in Documents to check and issue it.`,
+                body: `${client.name} · ${lineItems.length} item${lineItems.length === 1 ? '' : 's'} · ${unpricedCount ? `${unpricedCount} without a price, to set when you issue it` : formatRupees(doc.grandTotal)}.${priced} Open it in Documents to check and issue it.`,
                 link: `/cloud/dashboard/documents?approval=pending`,
+                refs: { documentId: String(doc._id), visitId: visit ? String(visit._id) : null, employeeId },
+                actor: { employeeId, name: employee.name },
+            });
+        } else {
+            await notify(db, {
+                tenantId, audience: 'admins', kind: 'quote_sent',
+                title: `📝 ${employee.name} sent quote ${doc.docNumber}`,
+                body: `${client ? client.name : `${OPEN_QUOTE_LABEL}, no customer`} · ${lineItems.length} item${lineItems.length === 1 ? '' : 's'} · ${formatRupees(doc.grandTotal)}.${priced}`,
+                link: `/cloud/doc/${encodeURIComponent(doc.docNumber)}/${doc.secretKey}`,
                 refs: { documentId: String(doc._id), visitId: visit ? String(visit._id) : null, employeeId },
                 actor: { employeeId, name: employee.name },
             });

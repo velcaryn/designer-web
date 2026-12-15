@@ -10,7 +10,9 @@ import { toast } from 'react-hot-toast';
 import { Share2 } from 'lucide-react';
 import { useField } from '@/components/field/FieldShell';
 import { api } from '@/components/field/api';
-import { formatRupees, dayLabel, docAmount } from '@/components/field/fmt';
+import { shareDocument } from '@/components/field/share';
+import Sheet from '@/components/field/Sheet';
+import { dayLabel, docAmount, OPEN_QUOTE_LABEL } from '@/components/field/fmt';
 
 const FILTERS = [
     { key: 'all', label: 'All' },
@@ -33,6 +35,8 @@ export default function FieldSell() {
     const { me, refreshKey } = useField();
     const [docs, setDocs] = useState(null);
     const [filter, setFilter] = useState('all');
+    const [withdrawing, setWithdrawing] = useState(null);
+    const [busy, setBusy] = useState(false);
 
     const load = useCallback(async () => {
         const r = await api('/api/cloud/field/documents');
@@ -41,21 +45,13 @@ export default function FieldSell() {
     useEffect(() => { load(); }, [load, refreshKey]);
 
     async function withdraw(d) {
-        if (!window.confirm('Withdraw this invoice? It is deleted and the office no longer sees it.')) return;
+        setBusy(true);
         const r = await api(`/api/cloud/field/documents/${d._id}`, { method: 'DELETE' });
+        setBusy(false);
         if (!r.ok) { toast.error(r.data?.error || 'Could not withdraw it.'); return; }
+        setWithdrawing(null);
         toast.success('Withdrawn.');
         load();
-    }
-
-    async function share(d) {
-        const url = `${window.location.origin}${d.link}`;
-        const what = d.docType === 'Quote' ? 'Quotation' : 'Invoice';
-        const text = `${what} ${d.docNumber} from ${me?.business?.name || 'us'}: ${formatRupees(d.grandTotal)}`;
-        if (navigator.share) {
-            try { await navigator.share({ title: `${what} ${d.docNumber}`, text, url }); return; } catch { /* closed, or not allowed: fall back */ }
-        }
-        window.open(`https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`, '_blank', 'noopener');
     }
 
     const list = (docs || []).filter(d => filter === 'all' ? true
@@ -90,7 +86,7 @@ export default function FieldSell() {
                                 <div className="vbf-doc__top">
                                     <div>
                                         <div className="vbf-doc__num">{d.docNumber || `${d.docType} (not issued yet)`}</div>
-                                        <div className="vbf-doc__meta">{d.customer} · {dayLabel(istDay(d.createdAt))} · {d.lines} item{d.lines === 1 ? '' : 's'}</div>
+                                        <div className="vbf-doc__meta">{d.customer || OPEN_QUOTE_LABEL} · {dayLabel(istDay(d.createdAt))} · {d.lines} item{d.lines === 1 ? '' : 's'}</div>
                                     </div>
                                     <span className="vbf-doc__amt">{docAmount(d)}</span>
                                 </div>
@@ -98,15 +94,24 @@ export default function FieldSell() {
                                 {d.approval === 'sent_back' && d.status === 'draft' && d.sentBackNote && <p className="vbf-doc__note">Office: {d.sentBackNote}</p>}
                                 <div className="vbf-doc__actions">
                                     {d.link && <a className="vbf-btn vbf-btn--sm" href={d.link} target="_blank" rel="noopener noreferrer">Open</a>}
-                                    {d.link && <button type="button" className="vbf-btn vbf-btn--sm" onClick={() => share(d)}><Share2 size={16} aria-hidden="true" /> Share</button>}
+                                    {d.link && <button type="button" className="vbf-btn vbf-btn--sm" onClick={() => shareDocument(d, me?.business?.name)}><Share2 size={16} aria-hidden="true" /> Share</button>}
                                     {d.status === 'draft' && ['pending', 'sent_back'].includes(d.approval) && (
-                                        <button type="button" className="vbf-btn vbf-btn--sm vbf-btn--danger" onClick={() => withdraw(d)}>Withdraw</button>
+                                        <button type="button" className="vbf-btn vbf-btn--sm vbf-btn--danger" onClick={() => setWithdrawing(d)}>Withdraw</button>
                                     )}
                                 </div>
                             </li>
                         );
                     })}
                 </ul>
+            )}
+            {withdrawing && (
+                <Sheet title="Withdraw this invoice?" icon="↩️" onClose={() => setWithdrawing(null)}>
+                    <p className="vbf-sheet__text">{withdrawing.customer || 'It'} · {docAmount(withdrawing)}. It is deleted and the office no longer sees it.</p>
+                    <div className="vbf-sheet__actions">
+                        <button type="button" className="vbf-btn vbf-btn--danger vbf-btn--block" disabled={busy} onClick={() => withdraw(withdrawing)}>{busy ? 'Withdrawing…' : 'Withdraw it'}</button>
+                        <button type="button" className="vbf-btn vbf-btn--ghost vbf-btn--block" onClick={() => setWithdrawing(null)}>Keep it</button>
+                    </div>
+                </Sheet>
             )}
         </>
     );

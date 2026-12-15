@@ -7,6 +7,7 @@ import { generateWhatsAppPayload } from '@/lib/shareEngine';
 import { PAPER_SIZES } from '@/lib/cloud/invoice/settings';
 import { SkeletonPage } from '@/components/ui/skeleton';
 import { CheckCircle2, Link2, MessageSquare, Pencil, Trash2, Ban, FileDown, Undo2 } from 'lucide-react';
+import SendBackDialog from '@/components/cloud-app/field/SendBackDialog';
 
 /** An invoice from the field app that still needs an admin's decision. */
 const awaitingDecision = (d) => d.docType === 'Invoice' && d.status === 'draft' && ['pending', 'sent_back'].includes(d.approval?.status);
@@ -31,19 +32,8 @@ export default function CloudDocumentsPage() {
         : documents.filter(d => d.docType === filter);
     const approvalCount = documents.filter(d => d.approval?.status === 'pending' && awaitingDecision(d)).length;
 
-    // Returns a field invoice to the rep who made it, with a note.
-    async function handleSendBack(doc) {
-        const note = window.prompt(`Send this invoice back to ${doc.createdBy?.name || 'the rep'}? They will see your note on their phone.\n\nWhat should change?`);
-        if (note === null) return;
-        if (!note.trim()) { toast.error('Write a note for the rep.'); return; }
-        try {
-            const res = await fetch(`/api/cloud/documents/${doc._id}/send-back`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) });
-            const d = await res.json().catch(() => ({}));
-            if (!res.ok) { toast.error(d.error || 'Could not send it back.'); return; }
-            toast.success('Sent back. The rep has been told.');
-            loadDocs();
-        } catch { toast.error('Network error.'); }
-    }
+    // A field invoice going back to the rep who made it, with a note (SendBackDialog).
+    const [sendingBack, setSendingBack] = useState(null);
 
     // Cancelling an issued invoice puts its goods back in stock and reverses
     // its sales voucher; the invoice stays on file, marked cancelled.
@@ -195,18 +185,23 @@ export default function CloudDocumentsPage() {
                                             <strong style={{ color: 'var(--secondary-color)' }}>{doc.docNumber || 'Draft'}</strong>
                                             {doc.approval?.status === 'pending' && doc.status === 'draft' && (
                                                 <div style={{ marginTop: 4 }}>
-                                                    <span style={{ padding: '2px 8px', borderRadius: '10px', fontSize: '10.5px', fontWeight: 700, background: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)', border: '1px solid var(--status-warning-border)' }}>
-                                                        Pending approval · {doc.createdBy?.name || 'field'}
+                                                    <span style={{ display: 'inline-block', whiteSpace: 'nowrap', padding: '2px 8px', borderRadius: '10px', fontSize: '10.5px', fontWeight: 700, background: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)', border: '1px solid var(--status-warning-border)' }}>
+                                                        Pending approval
                                                     </span>
                                                 </div>
                                             )}
                                             {doc.approval?.status === 'sent_back' && doc.status === 'draft' && (
                                                 <div style={{ marginTop: 4, fontSize: '10.5px', color: 'var(--text-muted)', maxWidth: 220 }}>
-                                                    <span style={{ fontWeight: 700, color: 'var(--status-danger-fg)' }}>Sent back to {doc.createdBy?.name || 'the rep'}:</span> {doc.approval.note}
+                                                    <span style={{ fontWeight: 700, color: 'var(--status-danger-fg)' }}>Sent back:</span> {doc.approval.note}
                                                 </div>
                                             )}
-                                            {doc.createdBy?.via === 'field' && doc.status !== 'draft' && (
-                                                <div style={{ marginTop: 3, fontSize: '10.5px', color: 'var(--text-muted)' }}>📱 {doc.createdBy.name}</div>
+                                            {doc.createdBy?.via === 'field' && (
+                                                <div style={{ marginTop: 3, fontSize: '10.5px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }} title="Made on the field app">📱 {doc.createdBy.name}</div>
+                                            )}
+                                            {doc.repPrices?.length > 0 && (
+                                                <div style={{ marginTop: 3, fontSize: '10.5px', color: 'var(--status-warning-fg)' }} title={doc.repPrices.map(p => `${p.product}: ₹${p.price} per ${p.unit} (list ₹${p.listPrice})`).join('\n')}>
+                                                    ✏️ {doc.repPrices.length} price{doc.repPrices.length === 1 ? '' : 's'} set by the rep
+                                                </div>
                                             )}
                                         </td>
                                         <td data-label="Type" style={tdStyle}>
@@ -226,8 +221,22 @@ export default function CloudDocumentsPage() {
                                             })()}
                                             {doc.linkedInvoiceNumber && <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 3 }}>vs {doc.linkedInvoiceNumber}</div>}
                                         </td>
-                                        <td data-label="Client" style={tdStyle}>{doc.customer?.name || '-'}</td>
-                                        <td data-label="Total" style={tdStyle}><strong>{money(doc.grandTotal, doc.currency)}</strong></td>
+                                        <td data-label="Client" style={tdStyle}>{doc.customer?.name || (doc.openQuote ? <span style={{ color: 'var(--text-muted)' }}>Open quote, no customer</span> : '-')}</td>
+                                        <td data-label="Total" style={tdStyle}>
+                                            {(() => {
+                                                // A rep's invoice can leave prices for the office to set: say so
+                                                // rather than show INR 0.00, which reads as a free invoice.
+                                                const unpriced = doc.createdBy?.via === 'field' && doc.status === 'draft'
+                                                    ? (doc.lineItems || []).filter(l => !(Number(l.unitPrice) > 0)).length : 0;
+                                                if (unpriced && !(doc.grandTotal > 0)) return <span style={{ color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Not priced yet</span>;
+                                                return (
+                                                    <>
+                                                        <strong>{money(doc.grandTotal, doc.currency)}</strong>
+                                                        {unpriced > 0 && <div style={{ marginTop: 3, fontSize: '10.5px', color: 'var(--status-warning-fg)' }}>+ {unpriced} not priced yet</div>}
+                                                    </>
+                                                );
+                                            })()}
+                                        </td>
                                         <td data-label="Status" style={tdStyle}>
                                             {(() => {
                                                 const s = doc.docType === 'Invoice' ? (doc.computedStatus || doc.status) : doc.status;
@@ -278,7 +287,7 @@ export default function CloudDocumentsPage() {
                                                     </Link>
                                                 )}
                                                 {doc.approval?.status === 'pending' && doc.status === 'draft' && (
-                                                    <button onClick={() => handleSendBack(doc)} style={{ ...btnSmall, background: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}><Undo2 size={14} aria-hidden="true" /> Send back</button>
+                                                    <button onClick={() => setSendingBack(doc)} style={{ ...btnSmall, background: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)' }}><Undo2 size={14} aria-hidden="true" /> Send back</button>
                                                 )}
                                                 {doc.docType === 'Quote' && (
                                                     <Link href={`/cloud/dashboard/documents/new?convert=${doc._id}`} style={{ ...btnSmall, background: 'var(--status-success-bg)', color: 'var(--status-success-fg)' }}>
@@ -335,6 +344,7 @@ export default function CloudDocumentsPage() {
                     </div>
                 </div>
             )}
+            {sendingBack && <SendBackDialog doc={sendingBack} onClose={() => setSendingBack(null)} onDone={() => { setSendingBack(null); loadDocs(); }} />}
         </div>
     );
 }

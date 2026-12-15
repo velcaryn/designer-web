@@ -146,9 +146,9 @@ export default function FieldToday() {
                 </Link>
             )}
 
-            <div className="vbf-row" style={{ justifyContent: 'space-between' }}>
+            <div className="vbf-section-head">
                 <h2 className="vbf-section-title">Today&apos;s visits</h2>
-                {!finished && <button type="button" className="vbf-btn vbf-btn--sm" onClick={() => setSheet('add')}><Plus size={16} aria-hidden="true" /> Visit</button>}
+                <button type="button" className="vbf-btn vbf-btn--sm" onClick={() => setSheet('add')}><Plus size={16} aria-hidden="true" /> Visit</button>
             </div>
 
             {total === 0 ? (
@@ -196,6 +196,7 @@ export default function FieldToday() {
                     <span className="vbf-dayend__trophy" aria-hidden="true">🏆</span>
                     <p className="vbf-dayend__title">Day ended at {timeIST(data.day.end.at)}</p>
                     <p className="vbf-muted">{s.done} visit{s.done === 1 ? '' : 's'} done · {formatMinutes(s.onSiteMin)} on site · {formatDistance(s.km)} travelled</p>
+                    <p className="vbf-muted">Going on to one more place? Check in there and your day opens again.</p>
                 </div>
             )}
 

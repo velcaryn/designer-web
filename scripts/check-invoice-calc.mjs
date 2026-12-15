@@ -10,7 +10,8 @@
  *  2. The tax block the ledger posts matches the invoice, round off included.
  *  3. Financial-year labels in Indian time, and place-of-supply decisions.
  *  4. The wholesale layout renders without a NaN, an "undefined" or an empty
- *     optional column.
+ *     optional column, and an open quote (no customer) prints no empty
+ *     Bill to block in either layout.
  *  5. Guard: every route that writes an invoice to tenant_documents prices it
  *     through lib/cloud/invoice/issue.js. A route that builds its own totals
  *     is how browser-computed numbers got into the books before.
@@ -21,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { computeInvoice, resolveSupply, financialYearLabel, allocateProportionally, gstinStateCode } from '../lib/cloud/invoice/calc.js';
 import { buildTaxBlock, validateTaxBlock, taxBlockOf } from '../lib/cloud/accounting/tax.js';
 import { buildWholesaleHTML } from '../lib/templateEngine/wholesale.js';
+import { renderDocumentHTML } from '../lib/templateEngine/index.js';
 import { unitFactor, toBaseQty, fromBaseQty, perLineUnit, perBaseUnit, describeStock, sanitizePack } from '../lib/cloud/inventory/units.js';
 import { upiPayUri, qrSvg } from '../lib/pdfUtils.js';
 import { sanitizeMultiline, sanitizeUpiId, PAPER_SIZES } from '../lib/cloud/invoice/settings.js';
@@ -176,6 +178,19 @@ const paise = (n) => Math.round(n * 100);
     const mixed = buildWholesaleHTML({ ...doc, lineItems: [{ ...doc.lineItems[0], qty: 500, unit: 'Pcs' }, { ...doc.lineItems[0], qty: 2, unit: 'Box' }, { ...doc.lineItems[0], qty: 50, unit: 'Pcs' }] });
     check(/550<span class="u">Pcs<\/span><span class="dot"> · <\/span>2<span class="u">Box<\/span>/.test(mixed), 'quantity total is per unit (550 Pcs · 2 Box), never 552');
     check(!/>Gross amount</.test(html), 'Gross amount row is left out when it equals the taxable value');
+
+    // An open quote from the field app names no customer. The A5 layout leaves
+    // the Bill to block out instead of printing it empty; the A4 layout says
+    // "Open quotation". The seller, items and totals print as usual, and only
+    // a quote is ever called open.
+    const openQuote = { ...doc, docType: 'Quote', docNumber: 'VCN-QT-26-27-0001', customer: {}, openQuote: true };
+    const openA5 = buildWholesaleHTML(openQuote);
+    check(html.includes('Bill to') && !openA5.includes('Bill to') && !/class="parties"/.test(openA5), 'an open quote on A5 prints no empty Bill to block (and a normal invoice still prints one)');
+    check(openA5.includes('Velcaryn LLP') && openA5.includes('G26F036059') && !/NaN|undefined/.test(openA5), 'an open quote on A5 still prints the seller and the items');
+    const openA4 = renderDocumentHTML({ ...openQuote, paperSize: 'A4', printLayout: 'classic' });
+    check(openA4.includes('Open quotation') && openA4.includes('DISPO GUARD MASK'), 'an open quote on A4 is labelled "Open quotation" in the buyer box');
+    const bareInvoiceA4 = renderDocumentHTML({ ...doc, customer: { gstin: '33BQAPS1066F1Z4' }, paperSize: 'A4', printLayout: 'classic' });
+    check(!bareInvoiceA4.includes('Open quotation'), 'an invoice whose customer has no name is called an open quotation on A4');
 
     // The seller's address on two lines: street, then locality, city, state, PIN.
     const addr = postalAddressText({ line1: '1st Floor, MAK Plaza, Door No. 2/11, Kuruguthurai Road,', line2: 'Opp. Arunagiri Theatre', city: 'Tirunelveli', state: 'Tamil Nadu', pin: '627006' });

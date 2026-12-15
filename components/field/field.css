@@ -136,8 +136,17 @@
 }
 .vbf-card__title { font-size: 15px; font-weight: var(--weight-bold); display: flex; align-items: center; gap: var(--space-2); }
 .vbf-section-title { font-size: 13px; font-weight: var(--weight-bold); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); margin-top: var(--space-2); }
+/* A section heading with one small action at its right. The action keeps its own width:
+   inside .vbf-row it would grow to fill the line, as "+ Visit" did. */
+.vbf-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); }
+.vbf-section-head .vbf-section-title { margin-top: 0; }
+.vbf-section-head .vbf-btn { flex: none; min-height: 44px; padding: 6px 16px; border-radius: var(--radius-full); color: var(--accent); }
 .vbf-empty { text-align: center; padding: var(--space-8) var(--space-4); color: var(--text-secondary); display: flex; flex-direction: column; gap: var(--space-3); align-items: center; }
 .vbf-empty__icon { font-size: 40px; line-height: 1; }
+/* The card after a quote or invoice is made: its heading is the news, so it wears the text
+   colour, not the card's muted grey, and the card sits clear of the top of the screen. */
+.vbf-made { margin-top: var(--space-6); }
+.vbf-made .vbf-top__title { flex: none; color: var(--text-primary); }
 
 /* Top bar with a back button, for inner screens. */
 .vbf-top { display: flex; align-items: center; gap: var(--space-2); min-height: 48px; }
@@ -280,12 +289,6 @@
 .vbf-place__addr { font-size: 14px; color: var(--text-secondary); white-space: pre-line; }
 .vbf-purpose { border-left: 4px solid var(--accent); background: var(--surface-selected); padding: var(--space-3); border-radius: var(--radius-sm); font-size: 14.5px; }
 .vbf-purpose__label { display: block; font-size: 12px; font-weight: var(--weight-bold); text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); margin-bottom: 2px; }
-.vbf-timer {
-    display: flex; flex-direction: column; align-items: center; gap: 2px; padding: var(--space-4); border-radius: var(--radius-xl);
-    background: linear-gradient(140deg, var(--vbf-hero-from), var(--vbf-hero-to)); color: var(--vbf-on-hero); text-align: center;
-}
-.vbf-timer__clock { font-size: 40px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; line-height: 1.1; }
-.vbf-timer__label { font-size: 13px; color: var(--vbf-on-hero-soft); font-weight: var(--weight-semibold); }
 .vbf-facts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .vbf-fact { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--radius-full); background: var(--surface-sunken); font-size: 13px; font-weight: var(--weight-semibold); color: var(--text-primary); }
 .vbf-fact--warn { background: var(--vbf-warn-bg); color: var(--vbf-warn); }
@@ -326,6 +329,11 @@
     background: color-mix(in srgb, var(--surface-raised) 92%, transparent); backdrop-filter: blur(8px); border: 1px solid var(--border); box-shadow: var(--shadow-md);
 }
 .vbf-cta__hint { font-size: 13px; color: var(--text-secondary); text-align: center; }
+/* Time on site: one quiet line under Check out, not a hero. */
+.vbf-onsite { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--text-secondary); line-height: 1.3; }
+.vbf-onsite__dot { width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--vbf-good); flex-shrink: 0; animation: vbf-pulse 1.6s ease-in-out infinite; }
+.vbf-onsite__clock { font-variant-numeric: tabular-nums; font-weight: var(--weight-bold); color: var(--text-primary); letter-spacing: 0.02em; }
+.vbf-onsite__since { color: var(--text-tertiary); }
 
 .vbf-flag { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-3); border-radius: var(--radius-md); background: var(--vbf-warn-bg); color: var(--vbf-warn); font-size: 14px; font-weight: var(--weight-semibold); border: 1px solid var(--status-warning-border); }
 
@@ -372,6 +380,24 @@
 .vbf-line { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-raised); border: 1px solid var(--border); }
 .vbf-line__top { display: flex; justify-content: space-between; gap: var(--space-2); align-items: flex-start; }
 .vbf-line__controls { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+/* The selling price: filled from the list price, the rep's to change. */
+.vbf-line__price { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-3); }
+.vbf-price { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 0 1 190px; }
+.vbf-price__label { font-size: 12px; font-weight: var(--weight-semibold); color: var(--text-secondary); }
+.vbf-price__box {
+    display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 12px; border-radius: var(--radius-md);
+    border: 1.5px solid var(--border); background: var(--surface); color: var(--text-secondary); font-weight: var(--weight-bold);
+}
+.vbf-price__box:focus-within { border-color: var(--border-focus); box-shadow: var(--focus-ring); }
+.vbf-price__box.is-bad { border-color: var(--status-danger-border); }
+.vbf-price__box input {
+    flex: 1; min-width: 0; height: 40px; border: 0; outline: none; background: transparent; color: var(--text-primary);
+    font: inherit; font-size: 16px; font-weight: var(--weight-bold); font-variant-numeric: tabular-nums;
+}
+.vbf-line__amt { font-weight: 800; font-size: 16px; font-variant-numeric: tabular-nums; text-align: right; padding-bottom: 10px; }
+.vbf-line__amt .vbf-muted { font-size: 13px; font-weight: var(--weight-medium); }
+.vbf-line__note { font-size: 12.5px; color: var(--text-secondary); }
+.vbf-line__note.is-warn { color: var(--vbf-warn); font-weight: var(--weight-semibold); }
 .vbf-stepper { display: inline-flex; align-items: center; border: 1.5px solid var(--border); border-radius: var(--radius-full); overflow: hidden; background: var(--surface); }
 .vbf-stepper button { width: 44px; height: 44px; border: 0; background: transparent; color: var(--accent); font-size: 22px; font-weight: var(--weight-bold); cursor: pointer; touch-action: manipulation; }
 .vbf-stepper input { width: 64px; height: 44px; border: 0; text-align: center; font: inherit; font-size: 16px; font-weight: var(--weight-bold); background: transparent; color: var(--text-primary); -moz-appearance: textfield; }
@@ -426,14 +452,31 @@
 
 .vbf-install ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 
-/* ── Simulator (localhost only) ───────────────────────────────────────── */
-.vbf-sim-fab {
-    position: fixed; right: var(--space-3); bottom: calc(var(--vbf-tabs-h) + env(safe-area-inset-bottom, 0px) + var(--space-3)); z-index: var(--z-sticky);
-    min-height: 40px; padding: 6px 12px; border-radius: var(--radius-full); border: 1.5px dashed var(--status-warning-border);
-    background: var(--vbf-warn-bg); color: var(--vbf-warn); font: inherit; font-size: 12.5px; font-weight: var(--weight-bold); cursor: pointer; max-width: 60vw;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: var(--shadow-sm);
+/* ── New place, and filling it from a Google Maps link ────────────────── */
+.vbf-newplace { display: flex; flex-direction: column; gap: var(--space-3); }
+.vbf-linkfill { display: flex; flex-direction: column; gap: 6px; padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-sunken); border: 1px solid var(--border); }
+.vbf-linkfill__row { display: flex; gap: var(--space-2); }
+.vbf-linkfill__row .vbf-input { flex: 1; min-width: 0; }
+.vbf-linkfill__row .vbf-btn { flex-shrink: 0; }
+.vbf-linkfill .vbf-muted { font-size: 13px; }
+.vbf-linkfill__ok { font-size: 13px; font-weight: var(--weight-semibold); color: var(--vbf-good); }
+.vbf-pinnote { display: flex; align-items: center; gap: var(--space-2); padding: 10px 12px; border-radius: var(--radius-md); background: var(--vbf-good-bg); color: var(--vbf-good); font-size: 13px; font-weight: var(--weight-semibold); }
+.vbf-pinnote__text { flex: 1; min-width: 0; }
+.vbf-linkbtn {
+    min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: inherit; font: inherit; font-weight: var(--weight-bold);
+    text-decoration: underline; text-underline-offset: 2px; cursor: pointer; flex-shrink: 0; touch-action: manipulation;
 }
-.vbf-sim-fab.is-on { border-style: solid; }
+
+/* ── Simulator (localhost only) ───────────────────────────────────────── */
+/* In the page flow at the top, so it never sits over a button or a link. */
+.vbf-sim-bar {
+    display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 40px; padding: 6px 12px; border-radius: var(--radius-md);
+    border: 1.5px dashed var(--status-warning-border); background: var(--vbf-warn-bg); color: var(--vbf-warn);
+    font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; touch-action: manipulation;
+}
+.vbf-sim-bar.is-on { border-style: solid; }
+.vbf-sim-bar__text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vbf-sim-bar__go { font-weight: var(--weight-bold); text-decoration: underline; text-underline-offset: 2px; flex-shrink: 0; }
 .vbf-sim-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .vbf-sim-row { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: 4px; }
 .vbf-sim-row .vbf-input { flex: 1 1 120px; }

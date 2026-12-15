@@ -11,9 +11,11 @@ export const dynamic = 'force-dynamic';
 /** Where a rep is in his day, in one line for the board. */
 function stateOf(day, visits) {
     if (!day?.start?.at) return { kind: visits.length ? 'not_started' : 'no_plan' };
-    if (day.end?.at) return { kind: 'ended', since: day.end.at };
+    // Checked in somewhere is where the rep is, even on a day marked ended
+    // (a check-in after End day opens the day again; older days may not have).
     const open = visits.find(v => v.status === 'in_progress');
     if (open) return { kind: 'at', place: open.place?.name || '', since: open.checkIn?.at, visitId: String(open._id), offsite: !!open.checkIn?.offsite };
+    if (day.end?.at) return { kind: 'ended', since: day.end.at };
     const prev = previousEvent(day, visits);
     const next = visits.find(v => v.status === 'planned');
     return { kind: next ? 'travelling' : 'idle', place: next?.place?.name || '', since: prev?.at || day.start.at };
@@ -41,7 +43,7 @@ export async function GET(req) {
             const vs = visits.filter(v => v.employeeId === rep.employeeId);
             return {
                 rep,
-                day: day ? { start: day.start || null, end: day.end || null } : null,
+                day: day ? { start: day.start || null, end: day.end || null, reopened: Array.isArray(day.reopened) ? day.reopened : [] } : null,
                 state: stateOf(day, vs),
                 summary: daySummary(day, vs, day?.end?.at ? new Date(day.end.at) : now),
                 visits: vs.map(publicVisit),

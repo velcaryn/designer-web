@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { permissionDenied } from '@/lib/permissions';
-import { sanitizeNewPlace, sanitizePlaceType } from '@/lib/cloud/field/constants';
+import { sanitizeNewPlace, sanitizePlaceType, placeLocationFields } from '@/lib/cloud/field/constants';
 import { lastVisitByClient } from '@/lib/cloud/field/admin';
+import { findSamePlace } from '@/lib/cloud/field/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,7 +34,12 @@ export async function GET(req) {
     }
 }
 
-/** POST /api/cloud/erp/field/places { name, placeType, area, address, phone, contactPerson } - a new hospital or clinic, saved as a customer. */
+/**
+ * POST /api/cloud/erp/field/places { name, placeType, area, address, phone, contactPerson, geo?, mapsUrl? }
+ * A new hospital or clinic, saved as a customer. One that is a customer
+ * already (findSamePlace) answers 409 with code 'same_place' and the existing
+ * place, which the planner then adds to the plan instead.
+ */
 export async function POST(req) {
     try {
         const user = await getCloudUser(req);
@@ -43,13 +49,21 @@ export async function POST(req) {
         const p = sanitizeNewPlace(await req.json().catch(() => ({})));
         if (!p.name) return NextResponse.json({ error: 'Give the place a name.' }, { status: 400 });
         const db = await getCloudDb();
+        // Typed in again: the planner adds the customer it already is instead.
+        const same = await findSamePlace(db, user.tenantId, p);
+        if (same) {
+            return NextResponse.json({
+                error: `${same.name}${same.area ? ` (${same.area})` : ''} is already a customer. Find it in the list, or give this one its own area.`,
+                code: 'same_place', existing: { _id: String(same._id), name: same.name, area: same.area || '' },
+            }, { status: 409 });
+        }
         const doc = {
             tenantId: user.tenantId, name: p.name, contactPerson: p.contactPerson, phone: p.phone, email: '', address: p.address, gstin: '',
             drugLicenceNo: '', registrationNo: '', roles: ['customer'], company: '', panNumber: '', paymentTerms: '', notes: '',
-            placeType: p.placeType, area: p.area, createdAt: new Date(), updatedAt: new Date(),
+            placeType: p.placeType, area: p.area, ...placeLocationFields(p), createdAt: new Date(), updatedAt: new Date(),
         };
         const r = await db.collection('tenant_clients').insertOne(doc);
-        return NextResponse.json({ success: true, place: { _id: String(r.insertedId), name: doc.name, placeType: doc.placeType, area: doc.area, address: doc.address, phone: doc.phone, pinned: false, lastVisit: null, visits: 0 } }, { status: 201 });
+        return NextResponse.json({ success: true, place: { _id: String(r.insertedId), name: doc.name, placeType: doc.placeType, area: doc.area, address: doc.address, phone: doc.phone, pinned: !!doc.geo, pin: doc.geo ? { lat: doc.geo.lat, lng: doc.geo.lng, source: doc.geo.source } : null, lastVisit: null, visits: 0 } }, { status: 201 });
     } catch (err) {
         return NextResponse.json({ error: safeCloudError(err, 'POST /api/cloud/erp/field/places') }, { status: 500 });
     }

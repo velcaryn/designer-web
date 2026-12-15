@@ -19,7 +19,7 @@ export async function GET(req, context) {
         if (!visit) return NextResponse.json({ error: 'Visit not found.' }, { status: 404 });
 
         const client = visit.clientId && ObjectId.isValid(visit.clientId)
-            ? await db.collection('tenant_clients').findOne({ _id: new ObjectId(visit.clientId), tenantId: user.tenantId }, { projection: { name: 1, phone: 1, contactPerson: 1, address: 1, area: 1, placeType: 1, geo: 1, fieldContacts: 1 } })
+            ? await db.collection('tenant_clients').findOne({ _id: new ObjectId(visit.clientId), tenantId: user.tenantId }, { projection: { name: 1, phone: 1, contactPerson: 1, address: 1, area: 1, placeType: 1, geo: 1, mapsUrl: 1, fieldContacts: 1 } })
             : null;
         const docIds = (visit.documents || []).map(d => d.docId).filter(x => ObjectId.isValid(x)).map(x => new ObjectId(x));
         const docs = docIds.length

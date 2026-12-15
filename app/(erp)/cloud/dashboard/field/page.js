@@ -61,7 +61,7 @@ export default function FieldBoard() {
             )}
 
             <div className="vfo-board">
-                {board.map(({ rep, state, summary: s, visits }) => (
+                {board.map(({ rep, day, state, summary: s, visits }) => (
                     <section key={rep.employeeId} className="vfo-card" aria-label={rep.name}>
                         <div className="vfo-rep__head">
                             <div>
@@ -78,6 +78,7 @@ export default function FieldBoard() {
                             <span>Travel <strong>{formatMinutes(s.travelMin)}</strong>, <strong>{formatDistance(s.km)}</strong></span>
                             {s.ordersCount > 0 && <span>Quotes and invoices <strong>{formatRupees(s.ordersValue)}</strong></span>}
                             {s.offsite > 0 && <span className="vfo-flag">⚠ {s.offsite} off-site check-in{s.offsite === 1 ? '' : 's'}</span>}
+                            {day?.reopened?.length > 0 && <span className="vfo-flag">↺ Went on after ending the day at {day.reopened.map(x => timeIST(x.endedAt)).join(', ')}</span>}
                         </div>
                         {visits.length === 0 ? <p className="vfo-muted">No visits planned for this day.</p> : (
                             <ol className="vfo-timeline">

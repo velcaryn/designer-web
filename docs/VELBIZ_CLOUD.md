@@ -223,7 +223,7 @@ vouchers and posts them into the hospital's VelBiz Cloud company.
 
 A phone app for sales reps at `/cloud/field`. The admin plans each rep's day
 of hospitals and clinics on the desktop dashboard. The rep starts the day,
-checks in and out of each place, records whom he met and what came of it, and
+checks in and out of each place, records who was met and what came of it, and
 makes quotes and invoices from the inventory. The admin sees every visit live
 and gets an alert at each check-out.
 
@@ -267,8 +267,10 @@ out and End day. There is no background tracking.
 | `erp_field_media` | photo | Visiting cards: JPEG made on the phone at a 1280 px edge, refused over 400 KB or when the bytes are not an image, at most 4 a visit. Its own collection so it can move to object storage. |
 | `erp_notifications` | alert | `audience` (the admins, or one user), kind, title, body, link, `readBy`. |
 
-Customers gain `placeType`, `area`, `geo` (set by the first check-in with an
-accurate fix) and `fieldContacts` (people met, one per phone number).
+Customers gain `placeType`, `area`, `geo` (from a Google Maps link when the
+place was made from one, otherwise set by the first check-in with an accurate
+fix; `geo.source` says which), `mapsUrl` and `fieldContacts` (people met,
+one per phone number).
 Documents gain `createdBy`, `clientId`, `visitId` and `approval`.
 
 **The numbers** are pure functions in `lib/cloud/field/geo.js` and
@@ -276,25 +278,81 @@ Documents gain `createdBy`, `clientId`, `visitId` and `approval`.
 
 - A day is an IST date key (`Asia/Kolkata`); the server runs in UTC.
 - The geofence is 300 m from the place's pin after subtracting the fix's
-  accuracy. Further away, the rep types a reason and the visit is flagged; he
-  is never stopped.
+  accuracy. Further away, the rep types a reason and the visit is flagged;
+  the rep is never stopped.
 - A tap that waited in the phone's queue keeps its device time if it arrives
   between a minute and 12 hours late, never earlier than the previous event.
 - Travel is from the previous check-out (or the day's start) to this check-in.
   Distance is straight-line km and is labelled so; road distance needs a Maps
   key.
+- A check-in on a day never started starts it there. End day checks out of a
+  visit still open. A check-in after End day opens the day again: the board
+  shows the rep at the place, End day closes it once more and attendance takes
+  the later time, and the earlier end stays on the day in `reopened`, shown on
+  the board.
 
 **Invoices from the field wait for approval.** A rep's quote is issued and
-numbered at once. A rep's invoice is a draft with `approval.status:
-'pending'`, so it takes no number, moves no stock and posts no voucher. It
-shows on Documents under "Pending approval". Issuing it there approves it and
-tells the rep; "Send back" returns it with a note
-(`/api/cloud/documents/[id]/send-back`). Prices always come from the item
-records on the server: the rep can choose quantity and unit, not price. Both
-the dashboard and the field app create documents through
-`lib/cloud/invoice/create.js`.
+numbered at once, and the admins get a `quote_sent` alert. A rep's invoice is
+a draft with `approval.status: 'pending'`, so it takes no number, moves no
+stock and posts no voucher. It shows on Documents under "Pending approval".
+Issuing it there approves it and tells the rep; "Send back" opens a dialog for
+a note of up to 300 characters and returns it
+(`/api/cloud/documents/[id]/send-back`). Both the dashboard and the field app
+create documents through `lib/cloud/invoice/create.js`.
 
-**Alerts.** `notify()` (`lib/cloud/notify/`) stores the alert, then sends it
+**Prices a rep sets.** Each line starts at the item's list price, read from
+the item record on the server. The rep may type a selling price instead, per
+the line's unit and before GST; that is how a quote goes out for an item with
+no list price yet. The route reads it only through `repPrice()`
+(`lib/cloud/field/constants.js`): a blank box means the list price, and
+zero, a negative, anything that is not a number or anything over one crore is
+refused with a 400, never quietly replaced. Every price that differs from the
+list is recorded on the document as `repPrices`, with the list price beside
+it; Documents shows "N prices set by" the rep, and the alert says how many
+are below the list. MRP, GST rate and discounts come only from the records. A
+quote cannot go out with an unpriced line; an invoice can, and the office
+prices it when issuing.
+
+**Open quotes.** A quote can be made with no customer (`openQuote: true`,
+quotes only; an invoice always needs a customer). It carries the seller's
+details, the items and the prices, for a walk-in or to send ahead. The A5
+layout leaves the Bill to block out, the A4 layout says "Open quotation", and
+so does the public document page.
+
+**Places from a Google Maps link.** Add visit on the phone and Add new place
+in the planner take a pasted Maps link and fill the form from it; anything
+already typed is kept.
+
+- A long link is read in `lib/cloud/field/mapsLink.js`, which is pure. The
+  name and address come from the path or the query. The pin comes from
+  `!3d!4d` (the place), an embed's `!2d!3d`, or a dropped pin's
+  `?q=lat,lng` or `8°43'59.1"N`. The `@` map centre is used only on a
+  place link or a bare map view: on a directions or search link it is the
+  middle of the route or the results, and pinning it would flag honest
+  check-ins.
+- A short link (`maps.app.goo.gl`, `goo.gl/maps`) is followed on the server
+  by `mapsResolve.js`: by hand (`redirect: 'manual'`), at most 4 hops of 5
+  seconds, and only while every hop is a Google short host. A consent-page
+  redirect is unwrapped from its `continue` address, not fetched. Nothing
+  else is ever requested, so a link cannot point the server at an internal
+  address or another site, and only the parsed fields leave the resolver.
+- Google is a third party, so this fails open: when it does not answer, the
+  form asks for the details to be typed. `places/from-link` (rep and office)
+  allows 30 reads a user per 10 minutes (`LIMITS.mapsLink`).
+- A place made this way stores `geo.source: 'maps_link'` and `mapsUrl`. Its
+  first check-in is measured against that pin, and Navigate opens the link
+  when there is no pin.
+
+**Dashboard styles.** Every selector in `fieldOffice.css`, `bell.css` and
+`fieldAlerts.css` starts with `.vc-app` and then the file's own class.
+`components/ui/app-reset.css` sets buttons and links to a transparent
+background and `color: inherit` at (0,1,1), which beats any one-class rule;
+that is why the dashboard's field buttons once showed white until hovered.
+`check:field` fails on a selector that does not start this way.
+
+**Alerts.** Kinds: visit completed or skipped, day started or ended, an
+invoice awaiting approval and a quote sent, and for the rep, approved and sent
+back. `notify()` (`lib/cloud/notify/`) stores the alert, then sends it
 to every admin who has linked Telegram and left that kind switched on. The
 send waits at most 3.5 seconds and fails open, so a check-out never waits on
 Telegram. The dashboard bell polls every 30 seconds and shows a browser popup
@@ -304,12 +362,17 @@ minutes); press Start in Telegram, then Verify. Verify reads the bot's
 pending updates and binds every waiting code, so two admins linking at once
 both succeed.
 
-**Testing on a laptop.** On `localhost` the field app shows a "Simulate
-location" panel: stand 40 m from a planned place, 2 km away, walk on, or type
-a position. To use a real phone's GPS and camera against a laptop server,
+**Testing on a laptop.** On `localhost` the field app shows a "Testing
+location" bar at the top of each screen; Change opens the picker: stand 40 m
+from a planned place, 2 km away, walk on, or type a position. To use a real phone's GPS and camera against a laptop server,
 connect it by USB and use port forwarding in `chrome://inspect` to
 `localhost:4100`; Chrome on the phone then treats it as a secure origin.
 
 `check:field` covers the arithmetic, the fence, that every rep route calls
 `getFieldUser` and every admin route checks the `field` permission, that no
-rep response carries cost prices or bank details, and the field headers.
+rep response carries cost prices or bank details, the rules for prices a rep
+sets and for open quotes, the dashboard style scope, the field headers, and
+Maps links: the parser against real link shapes, the host rules, and the
+resolver against a fake Google that redirects to an internal address, to a
+consent page, in a loop and to an oversized link. `check:invoice` covers how
+an open quote prints.

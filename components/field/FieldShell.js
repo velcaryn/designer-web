@@ -104,7 +104,7 @@ export default function FieldShell({ children }) {
                         <span aria-hidden="true">📶</span> {pending.length === 1 ? `${pending[0].label} is` : `${pending.length} taps are`} saved on this phone and will be sent when the signal is back.
                     </div>
                 )}
-                <main className="vbf-main">{children}</main>
+                <main className="vbf-main">{local && <SimulateLocation />}{children}</main>
                 <nav className="vbf-tabs" aria-label="Field app">
                     {TABS.map(t => {
                         const Icon = t.icon;
@@ -117,7 +117,6 @@ export default function FieldShell({ children }) {
                         );
                     })}
                 </nav>
-                {local && <SimulateLocation />}
                 {notice && (
                     <div className="vbf-sheet-wrap" role="dialog" aria-modal="true" aria-labelledby="vbf-notice-title">
                         <div className="vbf-sheet">

@@ -77,7 +77,7 @@ export default async function CloudDocPublicPage(props) {
                 .cd-value { font-size: 14px; color: #0f172a; font-weight: 500; }
                 .cd-value-lg { font-size: 24px; color: #0f172a; font-weight: 800; }
                 
-                .cd-address { font-size: 13px; line-height: 1.5; color: #475569; margin-top: 8px; }
+                .cd-address { font-size: 13px; line-height: 1.5; color: #475569; margin-top: 8px; white-space: pre-line; }
                 
                 .cd-item-card { border-bottom: 1px solid #e2e8f0; padding: 16px 0; display: flex; flex-direction: column; gap: 8px; }
                 .cd-item-card:last-child { border-bottom: none; }
@@ -182,7 +182,8 @@ export default async function CloudDocPublicPage(props) {
                     
                     <div className="cd-card">
                         <span className="cd-label">To (Buyer)</span>
-                        <div className="cd-value" style={{ fontWeight: 700 }}>{buyer.name || '-'}</div>
+                        <div className="cd-value" style={{ fontWeight: 700 }}>{buyer.name || (doc.openQuote ? 'Open quotation' : '-')}</div>
+                        {doc.openQuote && !buyer.name && <div className="cd-address">Not addressed to a particular buyer.</div>}
                         {buyer.company && <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>{buyer.company}</div>}
                         <div className="cd-address">
                             {buyer.address || ''}
