@@ -56,3 +56,8 @@ export function metres(m) {
 export function nowHHMM() {
     return new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: TZ });
 }
+
+/** An address as the stop list shows it: all of it (street, landmark, area, PIN), less a trailing country. */
+export function shortAddress(a) {
+    return String(a || '').replace(/,?\s*India\s*$/i, '').replace(/\s+/g, ' ').trim();
+}

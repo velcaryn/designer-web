@@ -64,8 +64,10 @@ export function RepState({ state }) {
 
 export function visitFlags(v) {
     const f = [];
-    if (v.checkIn?.offsite) f.push(`Checked in ${Math.round((v.checkIn.distanceM || 0) / 100) / 10} km from the pin: ${v.checkIn.offsiteReason}`);
+    if (v.checkIn?.offsite) f.push(`Checked in ${Math.round((v.checkIn.distanceM || 0) / 100) / 10} km from the pin${v.checkIn.offsiteReason ? `: ${v.checkIn.offsiteReason}` : ', no reason given yet'}`);
     if (v.checkIn?.noFix) f.push(`No location at check-in: ${v.checkIn.noFixReason}`);
+    if (v.checkIn?.fixPending) f.push(v.status === 'in_progress' ? 'Check-in location still on its way from the phone' : 'The phone never sent the check-in location');
+    if (v.checkOut?.fixPending) f.push('The phone has not sent the check-out location');
     if (v.checkOut?.manual) f.push('Check-out time typed in');
     if (v.checkOut?.auto) f.push('Closed automatically at end of day');
     for (const w of v.warnings || []) f.push(`${w.event === 'check_out' ? 'At check-out' : 'At check-in'}: ${w.text}`);

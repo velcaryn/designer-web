@@ -4,21 +4,22 @@
  * order, the one in progress, and the two taps that bracket the day: Start my
  * day and End my day.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'react-hot-toast';
-import { Bell, Navigation, Plus } from 'lucide-react';
+import { Bell, Navigation, Phone, Plus } from 'lucide-react';
 import { useField } from '@/components/field/FieldShell';
 import { api } from '@/components/field/api';
 import { getFix } from '@/components/field/location';
 import { sendOrQueue } from '@/components/field/queue';
+import { cachedDay, saveDay } from '@/components/field/cache';
 import ProgressRing from '@/components/field/ProgressRing';
 import AddVisitSheet from '@/components/field/AddVisitSheet';
 import NoticesSheet from '@/components/field/NoticesSheet';
 import Sheet from '@/components/field/Sheet';
 import Celebrate from '@/components/field/Celebrate';
 import { directionsLink } from '@/lib/cloud/field/geo';
-import { dayLabel, greeting, firstName, timeIST, clock, formatMinutes, formatDistance, formatRupees, placeTypeOf, outcomeLabel } from '@/components/field/fmt';
+import { dayLabel, shortAddress, greeting, firstName, timeIST, clock, formatMinutes, formatDistance, formatRupees, placeTypeOf, outcomeLabel } from '@/components/field/fmt';
 
 function useTick(on) {
     const [now, setNow] = useState(() => Date.now());
@@ -39,16 +40,35 @@ function StopPill({ v, isNext, now }) {
 
 export default function FieldToday() {
     const { me, refreshKey, refresh } = useField();
-    const [data, setData] = useState(null);
+    const userId = me?.user?.id || '';
+    // The plan kept on the phone shows at once; the server's answer replaces it.
+    const [data, setData] = useState(() => cachedDay(userId));
     const [error, setError] = useState('');
     const [busy, setBusy] = useState('');
     const [sheet, setSheet] = useState(null); // 'add' | 'notices' | 'end'
     const [ended, setEnded] = useState(null);
+    const shown = useRef(data);
+    useEffect(() => { shown.current = data; }, [data]);
 
     const load = useCallback(async () => {
         const r = await api('/api/cloud/field/today');
-        if (r.ok) { setData(r.data); setError(''); } else setError(r.data?.error || 'Could not load today.');
-    }, []);
+        if (!r.ok) {
+            // With a plan on screen, no signal is not an error worth a full page.
+            if (!shown.current) setError(r.data?.error || 'Could not load today.');
+            return;
+        }
+        const before = shown.current;
+        if (before && before.date === r.data.date) {
+            const known = new Set((before.visits || []).map(v => v._id));
+            const added = (r.data.visits || []).filter(v => !known.has(v._id) && v.planned);
+            if (added.length) {
+                toast(added.length === 1 ? `New visit added: ${added[0].place?.name}` : `${added.length} new visits added by the office`, { icon: '🗺', duration: 5000 });
+            }
+        }
+        setData(r.data);
+        setError('');
+        saveDay(userId, r.data);
+    }, [userId]);
 
     useEffect(() => { load(); }, [load, refreshKey]);
     useEffect(() => {
@@ -170,11 +190,18 @@ export default function FieldToday() {
                                         <span className="vbf-stop__name">{type.icon} {v.place?.name}</span>
                                     </Link>
                                     <span className="vbf-stop__meta">{[type.label, v.place?.area].filter(Boolean).join(' · ')}{v.planned ? '' : ' · added by you'}</span>
+                                    {v.followUp?.date && <span className="vbf-stop__follow">📅 Follow-up from your visit on {dayLabel(v.followUp.date)}</span>}
+                                    {v.place?.address && v.status !== 'completed' && <span className="vbf-stop__addr">📍 {shortAddress(v.place.address)}</span>}
                                     {v.purpose && v.status === 'planned' && <span className="vbf-stop__purpose">📝 {v.purpose}</span>}
                                     {v.status === 'completed' && v.outcome && <span className="vbf-stop__meta">{outcomeLabel(v.outcome)} · {timeIST(v.checkIn?.at)} to {timeIST(v.checkOut?.at)}</span>}
                                     {v.status === 'skipped' && v.skipReason && <span className="vbf-stop__meta">{v.skipReason}</span>}
                                     <div className="vbf-stop__foot">
                                         <StopPill v={v} isNext={!live && v._id === firstPlanned?._id} now={now} />
+                                        {v.status === 'planned' && v.place?.phone && (
+                                            <a className="vbf-nav-link" href={`tel:${v.place.phone.replace(/[^\d+]/g, '')}`} aria-label={`Call ${v.place?.name}`}>
+                                                <Phone size={14} aria-hidden="true" /> Call
+                                            </a>
+                                        )}
                                         {nav && (
                                             <a className="vbf-nav-link" href={nav} target="_blank" rel="noopener noreferrer">
                                                 <Navigation size={14} aria-hidden="true" /> Navigate

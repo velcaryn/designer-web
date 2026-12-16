@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { permissionDenied } from '@/lib/permissions';
-import { isDayKey, istDayKey } from '@/lib/cloud/field/geo';
+import { isDayKey, istDayKey, addDays } from '@/lib/cloud/field/geo';
 import { sanitizeReason, MAX_STOPS_PER_DAY } from '@/lib/cloud/field/constants';
 import { VISITS, visitableClient, placeSnapshot, publicVisit, loadDay } from '@/lib/cloud/field/server';
 import { fieldReps } from '@/lib/cloud/field/admin';
@@ -23,7 +23,49 @@ async function repFor(db, tenantId, employeeId) {
     return reps.find(r => r.employeeId === String(employeeId)) || null;
 }
 
-/** GET /api/cloud/erp/field/plans?employeeId=&date= - one rep's stops for a day. */
+const FOLLOW_UP_LOOKBACK_DAYS = 30;
+
+/**
+ * Follow-ups a rep owes on a day: his completed visits whose outcome was
+ * "Follow-up needed" and whose follow-up date is that day or earlier (or was
+ * never set, from the last few days), unless the place has been planned for
+ * him again since. One already in this day's plan comes back with
+ * inPlan: true, so the planner can say so.
+ */
+async function followUpsDue(db, tenantId, employeeId, date, dayVisits) {
+    const since = addDays(date, -FOLLOW_UP_LOOKBACK_DAYS);
+    const sources = await db.collection(VISITS).find(
+        { tenantId, employeeId, status: 'completed', outcome: 'follow_up', date: { $gte: since, $lt: date } },
+        { projection: { clientId: 1, date: 1, place: 1, notes: 1, nextFollowUp: 1, contacts: 1, employeeName: 1 } },
+    ).sort({ date: -1 }).toArray();
+    const due = sources.filter(v => v.clientId && (v.nextFollowUp ? v.nextFollowUp <= date : v.date >= addDays(date, -7)));
+    if (!due.length) return [];
+    const later = await db.collection(VISITS).find(
+        { tenantId, employeeId, clientId: { $in: [...new Set(due.map(v => v.clientId))] }, date: { $gt: due[due.length - 1].date } },
+        { projection: { clientId: 1, date: 1 } },
+    ).toArray();
+    const inPlan = new Set(dayVisits.map(v => String(v.clientId)));
+    const seen = new Set();
+    const out = [];
+    for (const v of due) {
+        const client = String(v.clientId);
+        if (seen.has(client)) continue; // the latest visit speaks for the place
+        seen.add(client);
+        const again = later.filter(x => String(x.clientId) === client && x.date > v.date);
+        const here = inPlan.has(client);
+        if (again.some(x => x.date !== date) && !here) continue; // already planned on another day
+        out.push({
+            visitId: String(v._id), clientId: client, date: v.date, due: v.nextFollowUp || null,
+            name: v.place?.name || '', type: v.place?.type || '', area: v.place?.area || '',
+            notes: String(v.notes || '').slice(0, 240),
+            met: (v.contacts || []).map(c => c.designation ? `${c.name} (${c.designation})` : c.name).filter(Boolean).join(', '),
+            inPlan: here,
+        });
+    }
+    return out;
+}
+
+/** GET /api/cloud/erp/field/plans?employeeId=&date= - one rep's stops for a day, and the follow-ups due on it. */
 export async function GET(req) {
     try {
         const g = await gate(req);
@@ -34,20 +76,33 @@ export async function GET(req) {
         const rep = await repFor(db, user.tenantId, sp.get('employeeId'));
         if (!rep) return NextResponse.json({ error: 'Choose a field rep.' }, { status: 400 });
         const { visits } = await loadDay(db, user.tenantId, rep.employeeId, date);
-        return NextResponse.json({ date, rep, visits: visits.map(publicVisit) });
+        const followUps = await followUpsDue(db, user.tenantId, rep.employeeId, date, visits);
+        return NextResponse.json({ date, rep, visits: visits.map(publicVisit), followUps });
     } catch (err) {
         return NextResponse.json({ error: safeCloudError(err, 'GET /api/cloud/erp/field/plans') }, { status: 500 });
     }
 }
 
+/** The earlier visit a new stop follows up, checked: same workspace, same place, an earlier day. */
+async function followUpOf(db, tenantId, visitId, clientId, date) {
+    if (!visitId || !ObjectId.isValid(String(visitId))) return null;
+    const v = await db.collection(VISITS).findOne(
+        { _id: new ObjectId(String(visitId)), tenantId, clientId, date: { $lt: date } },
+        { projection: { date: 1, outcome: 1, notes: 1 } },
+    );
+    return v ? { visitId: String(v._id), date: v.date, outcome: v.outcome || '', notes: String(v.notes || '').slice(0, 240) } : null;
+}
+
 /**
- * PUT /api/cloud/erp/field/plans { employeeId, date, stops: [{ visitId?, clientId, purpose }] }
+ * PUT /api/cloud/erp/field/plans { employeeId, date, stops: [{ visitId?, clientId, purpose, followUpOf? }] }
  *
  * The day's stops as the planner shows them, in order. A stop with a visitId
  * is kept and moved to its place (its note editable while not started); one
  * without is added. A planned stop left out is removed. A stop the rep has
  * already checked into, finished or skipped is never removed or rewritten:
  * it is history, and keeps its place at the end if it was left out.
+ * followUpOf, on a new stop, is the earlier visit it follows up (from the
+ * follow-ups due); the stop carries it so the rep and the board see why.
  */
 export async function PUT(req) {
     try {
@@ -86,9 +141,11 @@ export async function PUT(req) {
             seenClients.add(String(client._id));
             seq += 1;
             added += 1;
+            const followUp = await followUpOf(db, tenantId, s?.followUpOf, String(client._id), body.date);
             const r = await db.collection(VISITS).insertOne({
                 tenantId, employeeId: rep.employeeId, employeeName: rep.name, date: body.date, seq,
                 planned: true, clientId: String(client._id), place: placeSnapshot(client), purpose,
+                ...(followUp ? { followUp } : {}),
                 status: 'planned', contacts: [], photos: [], documents: [],
                 assignedBy: { userId: String(user.sub), name: user.name || user.username || '' },
                 createdAt: now, updatedAt: now,

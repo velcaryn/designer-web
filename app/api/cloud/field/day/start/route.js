@@ -38,7 +38,7 @@ export async function POST(req) {
                 title: `🌅 ${employee.name} started the day at ${istTime(at)}`,
                 body: planned ? `${planned} visit${planned === 1 ? '' : 's'} planned today.` : 'No visits planned for today yet.',
                 link: '/cloud/dashboard/field', refs: { employeeId, date }, actor: { employeeId, name: employee.name },
-            });
+            }, { background: true });
         }
         return NextResponse.json({ success: true, created, day: { start: day.start, end: day.end || null, status: day.status } });
     } catch (err) {

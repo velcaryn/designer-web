@@ -28,9 +28,11 @@ function daysSince(dayKey) {
 function toStops(visits) {
     return (visits || []).map(v => ({
         key: v._id, visitId: v._id, clientId: v.clientId, name: v.place?.name || '', type: v.place?.type, area: v.place?.area || '',
-        purpose: v.purpose || '', status: v.status, locked: v.status !== 'planned', planned: v.planned,
+        purpose: v.purpose || '', status: v.status, locked: v.status !== 'planned', planned: v.planned, followUp: v.followUp || null,
     }));
 }
+
+const followUpNote = (f) => `Follow-up from the visit on ${dayIST(f.date)}${f.notes ? `: ${f.notes}` : '.'}`.slice(0, 300);
 
 function PlanStop({ stop, index, onPurpose, onRemove }) {
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: stop.key });
@@ -42,6 +44,7 @@ function PlanStop({ stop, index, onPurpose, onRemove }) {
             <span className="vfo-stop__dot" aria-hidden="true">{index + 1}</span>
             <div className="vfo-planstop__body">
                 <span className="vfo-place__name">{placeTypeOf(stop.type).icon} {stop.name}{status && <span className="vfo-muted"> · {status}</span>}{stop.planned === false && <span className="vfo-muted"> · added by the rep</span>}</span>
+                {stop.followUp?.date && <span className="vfo-followtag">📅 Follow-up from {dayIST(stop.followUp.date)}</span>}
                 {stop.locked ? (stop.purpose && <span className="vfo-place__meta">{stop.purpose}</span>) : (
                     <input className="vfo-input vfo-planstop__purpose" value={stop.purpose} maxLength={300} onChange={e => onPurpose(stop.key, e.target.value)} placeholder="Note for the rep: what to do here" aria-label={`Note for ${stop.name}`} />
                 )}
@@ -59,6 +62,7 @@ export default function FieldPlanner() {
     const [date, setDate] = useState(todayIST);
     const [places, setPlaces] = useState([]);
     const [stops, setStops] = useState([]);
+    const [followUps, setFollowUps] = useState([]);
     const [dirty, setDirty] = useState(false);
     const [saving, setSaving] = useState(false);
     const [q, setQ] = useState('');
@@ -89,6 +93,7 @@ export default function FieldPlanner() {
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { toast.error(d.error || 'Could not load the plan.'); return; }
         setStops(toStops(d.visits));
+        setFollowUps(d.followUps || []);
         setDirty(false);
     }, [employeeId, date]);
     useEffect(() => { loadPlan(); }, [loadPlan]);
@@ -111,6 +116,12 @@ export default function FieldPlanner() {
         setStops(s => [...s, { key: `new-${p._id}`, clientId: p._id, name: p.name, type: p.placeType, area: p.area, purpose: '', status: 'planned', locked: false, planned: true }]);
         setDirty(true);
     }
+    function addFollowUp(f) {
+        if (inPlan.has(f.clientId)) return;
+        if (stops.length >= MAX_STOPS_PER_DAY) { toast.error(`A day holds at most ${MAX_STOPS_PER_DAY} visits.`); return; }
+        setStops(s => [...s, { key: `new-${f.clientId}`, clientId: f.clientId, name: f.name, type: f.type, area: f.area, purpose: followUpNote(f), status: 'planned', locked: false, planned: true, followUpOf: f.visitId, followUp: { date: f.date } }]);
+        setDirty(true);
+    }
     const setPurpose = (key, purpose) => { setStops(s => s.map(x => (x.key === key ? { ...x, purpose } : x))); setDirty(true); };
     const removeStop = (key) => { setStops(s => s.filter(x => x.key !== key)); setDirty(true); };
     function onDragEnd({ active, over }) {
@@ -124,11 +135,12 @@ export default function FieldPlanner() {
         try {
             const r = await fetch('/api/cloud/erp/field/plans', {
                 method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ employeeId, date, stops: stops.map(s => ({ visitId: s.visitId, clientId: s.clientId, purpose: s.purpose })) }),
+                body: JSON.stringify({ employeeId, date, stops: stops.map(s => ({ visitId: s.visitId, clientId: s.clientId, purpose: s.purpose, followUpOf: s.followUpOf })) }),
             });
             const d = await r.json();
             if (!r.ok) { toast.error(d.error || 'Not saved.'); return; }
             setStops(toStops(d.visits));
+            setFollowUps(f => f.map(x => ({ ...x, inPlan: d.visits.some(v => v.clientId === x.clientId) })));
             setDirty(false);
             toast.success(d.added || d.removed ? `Saved. ${rep?.name || 'The rep'} has been told.` : 'Saved.');
         } catch { toast.error('Network error.'); } finally { setSaving(false); }
@@ -237,7 +249,7 @@ export default function FieldPlanner() {
                                     <div className="vfo-place__main">
                                         <span className="vfo-place__name">{placeTypeOf(p.placeType).icon} {p.name}</span>
                                         <span className="vfo-place__meta">
-                                            {[p.area, since === null ? 'never visited' : since === 0 ? 'visited today' : `visited ${since} day${since === 1 ? '' : 's'} ago`, p.pinned ? '📌 on the map' : ''].filter(Boolean).join(' · ')}
+                                            {[p.area, since === null ? 'never visited' : since === 0 ? 'visited today' : `visited ${since} day${since === 1 ? '' : 's'} ago`, p.pinned ? '📌 on the map' : '', followUps.some(f => f.clientId === p._id) ? '📅 follow-up needed' : ''].filter(Boolean).join(' · ')}
                                         </span>
                                     </div>
                                     <button type="button" className="vfo-btn vfo-btn--sm" disabled={past || inPlan.has(p._id)} onClick={() => addStop(p)}>{inPlan.has(p._id) ? 'Added' : 'Add'}</button>
@@ -254,6 +266,30 @@ export default function FieldPlanner() {
                         {dirty && <span className="vfo-dirty">Not saved yet</span>}
                     </div>
                     {past && <p className="vfo-muted">A past day can be looked at, not changed.</p>}
+                    {followUps.length > 0 && (
+                        <div className="vfo-followups" role="region" aria-label="Follow-ups due">
+                            <div className="vfo-followups__head">
+                                <h3 className="vfo-followups__title">📅 Follow-up needed ({followUps.length})</h3>
+                                {!past && followUps.some(f => !inPlan.has(f.clientId)) && (
+                                    <button type="button" className="vfo-btn vfo-btn--sm" onClick={() => followUps.forEach(f => addFollowUp(f))}>Add all</button>
+                                )}
+                            </div>
+                            {followUps.map(f => (
+                                <div key={f.visitId} className="vfo-followup">
+                                    <div className="vfo-place__main">
+                                        <span className="vfo-place__name">{placeTypeOf(f.type).icon} {f.name}</span>
+                                        <span className="vfo-place__meta">
+                                            {f.due ? (f.due < date ? `Was due ${dayIST(f.due)}` : `Follow up ${dayIST(f.due)}`) : 'No date set'} · visited {dayIST(f.date)}{f.area ? ` · ${f.area}` : ''}
+                                        </span>
+                                        {(f.met || f.notes) && <span className="vfo-place__meta">{[f.met ? `Met ${f.met}` : '', f.notes].filter(Boolean).join(' · ')}</span>}
+                                    </div>
+                                    {inPlan.has(f.clientId)
+                                        ? <span className="vfo-followup__in">✓ In the plan</span>
+                                        : <button type="button" className="vfo-btn vfo-btn--sm vfo-btn--primary" disabled={past} onClick={() => addFollowUp(f)}>Add</button>}
+                                </div>
+                            ))}
+                        </div>
+                    )}
                     {stops.length === 0 ? <p className="vfo-muted">No visits on this day. Add places from the list.</p> : (
                         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
                             <SortableContext items={stops.map(s => s.key)} strategy={verticalListSortingStrategy}>

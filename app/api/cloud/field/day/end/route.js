@@ -65,7 +65,7 @@ export async function POST(req) {
             title: `🌇 ${employee.name} ended the day at ${istTime(at)}`,
             body: `${parts.join(' · ')}.${open ? ` ${open.place?.name || 'A visit'} was still open and was closed automatically.` : ''}`,
             link: '/cloud/dashboard/field', refs: { employeeId, date }, actor: { employeeId, name: employee.name },
-        });
+        }, { background: true });
         return NextResponse.json({ success: true, summary: s, autoClosed: open ? String(open._id) : null });
     } catch (err) {
         return NextResponse.json({ error: safeCloudError(err, 'POST /api/cloud/field/day/end') }, { status: 500 });

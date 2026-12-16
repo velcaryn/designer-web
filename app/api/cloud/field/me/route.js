@@ -26,6 +26,8 @@ export async function GET(req) {
                 email: employee.email || '',
                 dateOfJoining: employee.dateOfJoining || null,
             },
+            // Keys what the phone keeps between opens (components/field/cache.js).
+            user: { id: String(user.sub) },
             username: user.username,
             business: { name: tenant?.businessName || user.businessName || '', color: tenant?.branding?.customHexColor || '', logo: tenant?.branding?.brandLogo || '' },
             // The workspace theme, painted by the app as the dashboard paints it.

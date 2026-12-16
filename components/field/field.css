@@ -238,6 +238,8 @@
 .vbf-stop__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .vbf-stop__name { font-size: 16px; font-weight: var(--weight-bold); line-height: var(--leading-tight); overflow-wrap: anywhere; }
 .vbf-stop__meta { font-size: 13px; color: var(--text-secondary); }
+.vbf-stop__addr { font-size: 13px; line-height: 1.4; color: var(--text-primary); margin-top: 2px; overflow-wrap: anywhere; }
+.vbf-stop__follow { align-self: flex-start; font-size: 12.5px; font-weight: 600; color: var(--status-info-fg); background: var(--status-info-bg); border-radius: 999px; padding: 3px 10px; margin-top: 4px; }
 .vbf-stop__purpose { font-size: 13.5px; color: var(--text-primary); background: var(--surface-sunken); border-radius: var(--radius-sm); padding: 6px 10px; margin-top: 4px; }
 .vbf-stop__foot { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-top: 6px; }
 .vbf-nav-link {
@@ -292,6 +294,9 @@
 .vbf-facts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .vbf-fact { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--radius-full); background: var(--surface-sunken); font-size: 13px; font-weight: var(--weight-semibold); color: var(--text-primary); }
 .vbf-fact--warn { background: var(--vbf-warn-bg); color: var(--vbf-warn); }
+.vbf-fact--quiet { background: transparent; color: var(--text-secondary); font-weight: var(--weight-medium, 500); padding-left: 0; }
+.vbf-fact--btn { border: 0; font: inherit; font-size: 13px; font-weight: var(--weight-semibold); min-height: 44px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.vbf-fact--btn:active { transform: scale(0.98); }
 
 .vbf-step { display: flex; flex-direction: column; gap: var(--space-3); }
 .vbf-step__head { display: flex; align-items: center; gap: var(--space-2); font-size: 15px; font-weight: var(--weight-bold); }
@@ -504,3 +509,7 @@
 @media (min-width: 720px) {
     .vbf-main { padding-top: var(--space-8); }
 }
+
+/* Share: the PDF first, the link second (ShareButtons.js). */
+.vbf-share { display: flex; flex-direction: column; gap: var(--space-2); width: 100%; }
+.vbf-share--row { flex-direction: row; flex-wrap: wrap; width: auto; }

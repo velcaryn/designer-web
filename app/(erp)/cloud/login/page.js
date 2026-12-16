@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { User, Lock, Eye, EyeOff, AlertTriangle, ArrowRight, ShieldCheck } from 'lucide-react';
 import VelbizLockup from '@/components/cloud-app/VelbizLockup';
 import { brand } from '@/config/site';
+import { clearCache as clearFieldCache } from '@/components/field/cache';
 import { CLOUD_DEMO_FEATURES } from '@/lib/cloud/demoFeatures';
 import { CLOUD_STATIC_PANELS } from '@/components/cloud-app/demo/StaticPanels';
 import '@/components/cloud-app/demo/demo.css';
@@ -135,6 +136,9 @@ export default function CloudLoginPage() {
             if (!res.ok) {
                 setError(data.error || 'Invalid username or password.');
             } else if (data.user?.role === 'field') {
+                // A fresh sign-in starts from the server, not from what an
+                // earlier login kept on this phone (components/field/cache.js).
+                clearFieldCache();
                 // Full page load, not router.push: see next.config.mjs FIELD_HEADERS.
                 // replace, so Back from the app does not return to this form.
                 window.location.replace('/cloud/field');

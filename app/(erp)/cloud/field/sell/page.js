@@ -10,7 +10,8 @@ import { toast } from 'react-hot-toast';
 import { Share2 } from 'lucide-react';
 import { useField } from '@/components/field/FieldShell';
 import { api } from '@/components/field/api';
-import { shareDocument } from '@/components/field/share';
+import { preparePdf } from '@/components/field/share';
+import ShareButtons from '@/components/field/ShareButtons';
 import Sheet from '@/components/field/Sheet';
 import { dayLabel, docAmount, OPEN_QUOTE_LABEL } from '@/components/field/fmt';
 
@@ -36,6 +37,7 @@ export default function FieldSell() {
     const [docs, setDocs] = useState(null);
     const [filter, setFilter] = useState('all');
     const [withdrawing, setWithdrawing] = useState(null);
+    const [sharing, setSharing] = useState(null);
     const [busy, setBusy] = useState(false);
 
     const load = useCallback(async () => {
@@ -94,7 +96,7 @@ export default function FieldSell() {
                                 {d.approval === 'sent_back' && d.status === 'draft' && d.sentBackNote && <p className="vbf-doc__note">Office: {d.sentBackNote}</p>}
                                 <div className="vbf-doc__actions">
                                     {d.link && <a className="vbf-btn vbf-btn--sm" href={d.link} target="_blank" rel="noopener noreferrer">Open</a>}
-                                    {d.link && <button type="button" className="vbf-btn vbf-btn--sm" onClick={() => shareDocument(d, me?.business?.name)}><Share2 size={16} aria-hidden="true" /> Share</button>}
+                                    {d.link && <button type="button" className="vbf-btn vbf-btn--sm vbf-btn--primary" onClick={() => { preparePdf(d); setSharing(d); }}><Share2 size={16} aria-hidden="true" /> Share</button>}
                                     {d.status === 'draft' && ['pending', 'sent_back'].includes(d.approval) && (
                                         <button type="button" className="vbf-btn vbf-btn--sm vbf-btn--danger" onClick={() => setWithdrawing(d)}>Withdraw</button>
                                     )}
@@ -103,6 +105,12 @@ export default function FieldSell() {
                         );
                     })}
                 </ul>
+            )}
+            {sharing && (
+                <Sheet title={`Share ${sharing.docNumber}`} icon="📤" onClose={() => setSharing(null)}>
+                    <p className="vbf-sheet__text">{sharing.customer || OPEN_QUOTE_LABEL} · {docAmount(sharing)}. The PDF opens in WhatsApp like any document; the link opens the same {sharing.docType === 'Quote' ? 'quote' : 'invoice'} online.</p>
+                    <ShareButtons doc={sharing} businessName={me?.business?.name} />
+                </Sheet>
             )}
             {withdrawing && (
                 <Sheet title="Withdraw this invoice?" icon="↩️" onClose={() => setWithdrawing(null)}>

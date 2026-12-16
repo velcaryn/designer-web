@@ -1,8 +1,9 @@
 'use client';
 /**
  * The field app's frame: checks the session (a rep only; anyone else goes
- * to the dashboard), loads who the rep is, holds the bottom tabs, and sends
- * any taps that were kept on the phone while there was no signal.
+ * to the dashboard), loads who the rep is (from the phone's copy first, see
+ * cache.js), holds the bottom tabs, and sends any taps that were kept on the
+ * phone while there was no signal.
  */
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
@@ -12,6 +13,7 @@ import { House, ReceiptText, UserRound } from 'lucide-react';
 import { api } from './api';
 import { flushQueue, queueServerSnapshot, queueSnapshot, subscribeQueue } from './queue';
 import { isLocalhost } from './location';
+import { cachedMe, saveMe, clearCache } from './cache';
 import SimulateLocation from './SimulateLocation';
 import './field.css';
 
@@ -36,22 +38,36 @@ export default function FieldShell({ children }) {
 
     const refresh = useCallback(() => setRefreshKey(k => k + 1), []);
 
+    /*
+     * Opening the app: from the copy kept on the phone when there is one, so
+     * today's plan shows at once, and from the server in the background. The
+     * server's answer still decides: a session that ended goes to sign-in
+     * (api.js), and someone who is not field staff goes to the dashboard.
+     */
     useEffect(() => {
         let alive = true;
-        (async () => {
-            const session = await api('/api/cloud/auth');
-            if (!alive) return;
-            // A 401 has already gone to the sign-in page, with its reason (api.js).
-            if (session.status === 401) return;
-            if (!session.ok || !session.data?.authenticated) { window.location.replace('/cloud/login'); return; }
-            if (session.data.user?.role !== 'field') { window.location.replace('/cloud/dashboard'); return; }
-            const me = await api('/api/cloud/field/me');
-            if (!alive) return;
-            if (!me.ok) { setState({ status: 'error', me: null, error: me.data?.error || 'The field app could not start.' }); return; }
-            if (me.data.theme) document.documentElement.dataset.theme = me.data.theme;
-            setState({ status: 'ready', me: me.data, error: '' });
+        const ready = (me) => {
+            if (me.theme) document.documentElement.dataset.theme = me.theme;
+            setState({ status: 'ready', me, error: '' });
             setNotice(window.localStorage.getItem(NOTICE_KEY) !== '1');
             setLocal(isLocalhost());
+        };
+        const kept = cachedMe();
+        if (kept) ready(kept);
+        (async () => {
+            const me = await api('/api/cloud/field/me');
+            if (!alive) return;
+            // A 401 has already gone to the sign-in page, with its reason (api.js).
+            if (me.status === 401) { clearCache(); return; }
+            if (me.status === 403 && me.data?.code === 'not_field') { clearCache(); window.location.replace('/cloud/dashboard'); return; }
+            if (!me.ok) {
+                // No signal with a kept copy: carry on with it; the taps queue.
+                if (kept && me.offline) return;
+                setState({ status: 'error', me: null, error: me.data?.error || 'The field app could not start.' });
+                return;
+            }
+            saveMe(me.data);
+            ready(me.data);
         })();
         return () => { alive = false; delete document.documentElement.dataset.theme; };
     }, []);
@@ -75,6 +91,7 @@ export default function FieldShell({ children }) {
     }, [state.status, refresh]);
 
     async function signOut() {
+        clearCache();
         await fetch('/api/cloud/auth', { method: 'DELETE' }).catch(() => {});
         window.location.replace('/cloud/login');
     }

@@ -14,10 +14,10 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'react-hot-toast';
-import { ArrowLeft, Minus, Plus, Search, Share2, X } from 'lucide-react';
+import { ArrowLeft, Minus, Plus, Search, X } from 'lucide-react';
 import { api } from '@/components/field/api';
 import { useField } from '@/components/field/FieldShell';
-import { shareDocument } from '@/components/field/share';
+import ShareButtons from '@/components/field/ShareButtons';
 import { computeInvoice } from '@/lib/cloud/invoice/calc';
 import { perLineUnit, perBaseUnit, toBaseQty } from '@/lib/cloud/inventory/units';
 import { formatRupees, placeTypeOf, missingQuotePrices, unpricedQuoteMessage, repPrice, OPEN_QUOTE_LABEL } from '@/components/field/fmt';
@@ -147,8 +147,8 @@ function Builder() {
                 <p>{madeQuote ? `${who} · ${worth}. ${made.openQuote ? 'Share it with anyone who asked for prices.' : 'Share it with them now.'}` : `${who} · ${worth}. The office checks and issues it; you will get a notice when it is approved.`}</p>
                 {made.link && (
                     <>
-                        <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--block" onClick={() => shareDocument(made, me?.business?.name)}><Share2 size={18} aria-hidden="true" /> Share the quote</button>
-                        <a className="vbf-btn vbf-btn--block" href={made.link} target="_blank" rel="noopener noreferrer">Open it</a>
+                        <ShareButtons doc={made} businessName={me?.business?.name} />
+                        <a className="vbf-btn vbf-btn--ghost vbf-btn--block" href={made.link} target="_blank" rel="noopener noreferrer">Open it</a>
                     </>
                 )}
                 {visitId ? <Link className="vbf-btn vbf-btn--ghost vbf-btn--block" href={`/cloud/field/visit/${visitId}`}>Back to the visit</Link> : <Link className="vbf-btn vbf-btn--ghost vbf-btn--block" href="/cloud/field/sell">See all quotes and invoices</Link>}

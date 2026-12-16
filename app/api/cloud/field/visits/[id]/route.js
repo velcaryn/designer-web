@@ -36,6 +36,7 @@ export async function GET(req, context) {
                 _id: String(d._id), docType: d.docType, docNumber: d.docNumber || null, status: d.status,
                 approval: d.approval?.status || null, sentBackNote: d.approval?.note || '', grandTotal: d.grandTotal,
                 link: d.docNumber && d.secretKey && d.status !== 'draft' ? `/cloud/doc/${encodeURIComponent(d.docNumber)}/${d.secretKey}` : null,
+                pdf: d.docNumber && d.secretKey && d.status !== 'draft' ? `/api/cloud/documents/${d._id}/pdf?key=${d.secretKey}` : null,
             })),
             isToday: visit.date === istDayKey(),
         });

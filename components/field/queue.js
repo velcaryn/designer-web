@@ -71,6 +71,24 @@ export async function sendOrQueue({ path, body, label, visitId = null }) {
     return { ...r, queued: true };
 }
 
+/**
+ * Keep a tap without trying to send it now: for a step that must reach the
+ * server after one already waiting, such as a check-in's location after a
+ * check-in kept for want of signal. The queue sends in order.
+ */
+export function enqueue({ path, body, label, visitId = null }) {
+    const payload = { ...body, deviceAt: body?.deviceAt || new Date().toISOString() };
+    const list = read().filter(x => !(x.path === path));
+    list.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, path, body: payload, label, visitId, at: payload.deviceAt });
+    write(list);
+    return { ok: false, status: 0, data: {}, offline: true, queued: true };
+}
+
+/** Whether a tap for this path is waiting on the phone. */
+export function isQueued(path) {
+    return read().some(x => x.path === path);
+}
+
 let flushing = false;
 /** Try every kept tap, oldest first. Returns [{ item, result }] for those that got an answer. */
 export async function flushQueue() {

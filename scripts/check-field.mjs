@@ -567,9 +567,56 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     check(/mapsLink: \{ max: \d+, windowMs: /.test(read('lib/rateLimit.js')), 'lib/rateLimit.js: LIMITS.mapsLink is missing');
 }
 
+// ── 7. The rep is never kept waiting ────────────────────────────────────────
+// Check in and check out are two steps: the tap is recorded at once and the
+// GPS follows in the background; alerts reach Telegram after the response.
+{
+    // The leg into a check-in whose location came later starts no later than the check-in.
+    const day = { start: { at: '2026-12-16T04:00:00Z', fix: { lat: 8.7, lng: 77.7, accuracy: 10 } } };
+    const visits = [
+        { _id: 'a', checkOut: { at: '2026-12-16T05:00:00Z', fix: { lat: 8.71, lng: 77.7, accuracy: 10 } } },
+        { _id: 'b', checkIn: { at: '2026-12-16T05:20:00Z' } },
+        { _id: 'c', checkOut: { at: '2026-12-16T06:00:00Z', fix: { lat: 8.72, lng: 77.7, accuracy: 10 } } },
+    ];
+    check(previousEvent(day, visits, 'b', '2026-12-16T05:20:00Z')?.visitId === 'a', 'previousEvent: a later check-out was taken as the start of an earlier leg');
+    check(previousEvent(day, visits, 'b')?.visitId === 'c', 'previousEvent: without a limit, the latest check-out is the start');
+    check(previousEvent(day, [], 'b', '2026-12-16T03:00:00Z') === null, 'previousEvent: a day started after the check-in was taken as its start');
+
+    const ci = read('app/api/cloud/field/visits/[id]/check-in/route.js');
+    check(/body\.fixLater === true/.test(ci), 'check-in: the phone cannot check in before the GPS answers (fixLater)');
+    check(/fixPending: fixLater/.test(ci), 'check-in: a check-in waiting for its location is not marked fixPending');
+    check(/kind: 'visit_checked_in'/.test(ci), 'check-in: the office is not alerted');
+    for (const f of ['app/api/cloud/field/visits/[id]/check-in/location/route.js', 'app/api/cloud/field/visits/[id]/check-out/location/route.js']) {
+        const src = read(f);
+        check(/getFieldUser\(req\)/.test(src) && /ownVisit\(db, ctx, id\)/.test(src), `${f}: not limited to the rep's own visit`);
+        check(/fixPending': true/.test(src), `${f}: a location could replace the one the visit was judged on`);
+    }
+    check(/body\.fixLater === true && !manual/.test(read('app/api/cloud/field/visits/[id]/check-out/route.js')), 'check-out: the phone cannot check out before the GPS answers (fixLater)');
+
+    // Every alert a rep's tap raises goes to Telegram after the response.
+    const apiDir = join(root, 'app/api/cloud/field');
+    const walk = (d) => readdirSync(d).flatMap(n => { const f = join(d, n); return statSync(f).isDirectory() ? walk(f) : [f]; });
+    for (const f of walk(apiDir).filter(x => x.endsWith('route.js'))) {
+        const src = readFileSync(f, 'utf8');
+        const calls = src.split('await notify(db, {').length - 1;
+        const background = (src.match(/\}, \{ background: true \}\);/g) || []).length;
+        check(calls === background, `${relative(root, f)}: ${calls - background} alert(s) make the rep wait on Telegram`);
+    }
+    const notifySrc = read('lib/cloud/notify/index.js');
+    check(/key: 'visit_checked_in'/.test(notifySrc), 'alerts: the check-in alert is not in Config, Alerts');
+    check(/after\(fanOut\)/.test(notifySrc), 'alerts: the background send does not use after()');
+
+    // The phone opens from what it kept, and sharing puts the PDF first.
+    check(/cachedMe\(\)/.test(read('components/field/FieldShell.js')), 'field app: it waits for the server before showing anything');
+    check(/useState\(\(\) => cachedDay\(userId\)\)/.test(read('app/(erp)/cloud/field/page.js')), 'Today: it does not open from the plan kept on the phone');
+    check(/clearCache\(\)/.test(read('components/field/FieldShell.js')) && /clearFieldCache\(\)/.test(read('app/(erp)/cloud/login/page.js')), 'field app: a kept plan can outlive its login');
+    const shareSrc = read('components/field/ShareButtons.js');
+    check(shareSrc.indexOf('Share PDF') > -1 && shareSrc.indexOf('Share PDF') < shareSrc.indexOf('Share link'), 'share: the PDF is not the first choice');
+}
+
 if (failures.length) {
     console.error(`check:field - ${failures.length} problem(s):`);
     for (const f of failures.slice(0, 40)) console.error(`  - ${f}`);
     process.exit(1);
 }
-console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads and prices, one phone per login, location warnings kept from the phone, open quotes, scoped styles, sized spans, field headers, Maps links and the resolver, sign-in passwords)');
+console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads and prices, one phone per login, location warnings kept from the phone, open quotes, scoped styles, sized spans, field headers, Maps links and the resolver, sign-in passwords, two-step check-in and check-out, background alerts, kept plan, PDF first)');

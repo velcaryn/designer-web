@@ -35,7 +35,7 @@ export async function POST(req, context) {
                 link: `/cloud/dashboard/field?visit=${visit._id}`,
                 refs: { visitId: String(visit._id), employeeId, date: visit.date },
                 actor: { employeeId, name: employee.name },
-            });
+            }, { background: true });
         }
         return NextResponse.json({ success: true, visit: publicVisit({ ...visit, ...set }), summary });
     } catch (err) {

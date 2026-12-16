@@ -156,7 +156,7 @@ export async function POST(req) {
                 link: `/cloud/dashboard/documents?approval=pending`,
                 refs: { documentId: String(doc._id), visitId: visit ? String(visit._id) : null, employeeId },
                 actor: { employeeId, name: employee.name },
-            });
+            }, { background: true });
         } else {
             await notify(db, {
                 tenantId, audience: 'admins', kind: 'quote_sent',
@@ -165,7 +165,7 @@ export async function POST(req) {
                 link: `/cloud/doc/${encodeURIComponent(doc.docNumber)}/${doc.secretKey}`,
                 refs: { documentId: String(doc._id), visitId: visit ? String(visit._id) : null, employeeId },
                 actor: { employeeId, name: employee.name },
-            });
+            }, { background: true });
         }
         return NextResponse.json({ success: true, document: publicDoc(doc) }, { status: 201 });
     } catch (err) {

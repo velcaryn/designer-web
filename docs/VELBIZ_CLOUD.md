@@ -319,6 +319,35 @@ Documents gain `createdBy`, `clientId`, `visitId` and `approval`.
   shows the rep at the place, End day closes it once more and attendance takes
   the later time, and the earlier end stays on the day in `reopened`, shown on
   the board.
+- **The rep never waits on the GPS or on Telegram.** Check in and check out are
+  two steps (`lib/cloud/field/checkIn.js`). The tap posts `fixLater: true`: the
+  visit opens (or closes) at once with the tap's time, and the phone shows the
+  next screen straight away. The GPS is then read in the background and sent to
+  `check-in/location` or `check-out/location`, which judge it as the one-step
+  check-in did: distance from the pin, off-site, the leg's km, a first pin,
+  warnings. A fix is taken once (`fixPending` guards it). Far from the pin is
+  recorded and flagged at once and the reason is asked for afterwards; until it
+  is given the board says "no reason given yet". A location that never arrives
+  is flagged too. Older phones that send `fix` with the tap still work. Every
+  alert raised by a rep's tap is stored before the response and sent to
+  Telegram after it (`notify(db, n, { background: true })`, next/server
+  `after()`). Check-ins alert the office too (`visit_checked_in`, on by
+  default in Config, Alerts).
+- **The app opens from the phone.** `components/field/cache.js` keeps who the
+  rep is and today's plan in localStorage, keyed by user and date; Today and a
+  visit draw from it first and ask the server in the background, and a stop the
+  office added since shows with a notice. A fresh sign-in and sign-out clear it.
+- **Follow-ups.** A completed visit with the outcome "Follow-up needed" is
+  listed in the planner on its follow-up date (or later, until the place is
+  planned again; undated ones for a week) as "Follow-up needed", with Add. The
+  stop it makes carries `followUp: { visitId, date, outcome, notes }`, shown on
+  the phone, the planner and the board.
+- **Sharing a quote or invoice** puts the PDF first: it is fetched as soon as
+  the buttons show (a phone opens its share sheet only straight after a tap),
+  then shared as a file. The digital link is a separate button.
+- **The board** draws its list, then loads every stop's map links, photos and
+  documents in one call (`/api/cloud/erp/field/board/details`); a stop opens in
+  place with them already there.
 
 **Invoices from the field wait for approval.** A rep's quote is issued and
 numbered at once, and the admins get a `quote_sent` alert. A rep's invoice is

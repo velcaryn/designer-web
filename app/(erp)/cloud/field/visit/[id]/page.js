@@ -18,10 +18,13 @@ import { ArrowLeft, Camera, Navigation, Phone, Trash2, X } from 'lucide-react';
 import { useField } from '@/components/field/FieldShell';
 import { api } from '@/components/field/api';
 import { getFix, describeAccuracy } from '@/components/field/location';
-import { sendOrQueue } from '@/components/field/queue';
+import { sendOrQueue, enqueue, isQueued } from '@/components/field/queue';
+import { cachedDay, cachedVisit, saveVisit, phoneDayKey } from '@/components/field/cache';
+import { directionsLink } from '@/lib/cloud/field/geo';
 import { shrinkPhoto } from '@/components/field/photo';
 import Sheet from '@/components/field/Sheet';
 import Celebrate from '@/components/field/Celebrate';
+import ShareButtons from '@/components/field/ShareButtons';
 import { MAX_PHOTOS_PER_VISIT, MAX_CONTACTS_PER_VISIT } from '@/lib/cloud/field/constants';
 import { timeIST, clock, metres, nowHHMM, formatMinutes, formatDistance, placeTypeOf, OUTCOMES, dayLabel, docAmount } from '@/components/field/fmt';
 
@@ -60,13 +63,28 @@ function docStatus(d) {
     return <span className="vbf-pill vbf-pill--done">Issued</span>;
 }
 
+/** A visit screen drawn from the plan kept on the phone, before the server answers (cache.js). */
+function fromKeptPlan(userId, id) {
+    const v = cachedVisit(userId, id);
+    if (!v) return null;
+    return {
+        visit: v,
+        place: { name: v.place?.name || '', phone: v.place?.phone || '', contactPerson: '', address: v.place?.address || '', area: v.place?.area || '', pinned: !!v.place?.pin, directions: directionsLink(v.place || {}), knownContacts: [] },
+        documents: [],
+        isToday: v.date === phoneDayKey(),
+        partial: true,
+    };
+}
+const formOf = (v) => ({ notes: v?.notes || '', contacts: v?.contacts || [], outcome: v?.outcome || '', nextFollowUp: v?.nextFollowUp || '' });
+
 export default function FieldVisit() {
     const { id } = useParams();
     const router = useRouter();
-    const { refresh } = useField();
-    const [data, setData] = useState(null);
+    const { me, refresh } = useField();
+    const userId = me?.user?.id || '';
+    const [data, setData] = useState(() => fromKeptPlan(userId, id));
     const [error, setError] = useState('');
-    const [form, setForm] = useState({ notes: '', contacts: [], outcome: '', nextFollowUp: '' });
+    const [form, setForm] = useState(() => formOf(data?.visit));
     const [draft, setDraft] = useState(EMPTY_CONTACT);
     const [adding, setAdding] = useState(false);
     const [busy, setBusy] = useState('');
@@ -74,17 +92,39 @@ export default function FieldVisit() {
     const [reason, setReason] = useState('');
     const [leftAt, setLeftAt] = useState('');
     const [done, setDone] = useState(null);
-    const notesSaved = useRef('');
+    // The check-in's location, read after the tap: null, or { state: 'locating' | 'nofix' | 'queued' | 'error', message? }.
+    const [loc, setLoc] = useState(null);
+    const notesSaved = useRef(data?.visit?.notes || '');
+    const shown = useRef(data);
+    useEffect(() => { shown.current = data; }, [data]);
+    // Fields the rep changed on this screen: the server's copy does not overwrite them.
+    const edited = useRef(new Set());
+
+    const keep = useCallback((visit) => {
+        if (!visit) return;
+        setData(d => (d ? { ...d, visit } : d));
+        saveVisit(userId, visit);
+    }, [userId]);
 
     const load = useCallback(async () => {
         const r = await api(`/api/cloud/field/visits/${id}`);
-        if (!r.ok) { setError(r.data?.error || 'Could not open this visit.'); return; }
+        if (!r.ok) {
+            // No signal with the visit on screen from the kept plan: carry on.
+            if (!(r.offline && shown.current)) setError(r.data?.error || 'Could not open this visit.');
+            return;
+        }
         const v = r.data.visit;
         setData(r.data);
-        setForm({ notes: v.notes || '', contacts: v.contacts || [], outcome: v.outcome || '', nextFollowUp: v.nextFollowUp || '' });
-        notesSaved.current = v.notes || '';
+        setForm(f => {
+            const server = formOf(v);
+            const out = { ...server };
+            for (const k of edited.current) out[k] = f[k];
+            return out;
+        });
+        if (!edited.current.has('notes')) notesSaved.current = v.notes || '';
+        saveVisit(userId, v);
         setError('');
-    }, [id]);
+    }, [id, userId]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -95,47 +135,125 @@ export default function FieldVisit() {
     async function save(patch) {
         const r = await api(`/api/cloud/field/visits/${id}`, { method: 'PATCH', body: patch });
         if (!r.ok) { toast.error(r.data?.error || 'Not saved.'); return false; }
-        setData(d => ({ ...d, visit: r.data.visit }));
+        keep(r.data.visit);
         return true;
     }
 
     // ── Check in ──────────────────────────────────────────────────────────
-    async function checkIn(extra = {}, knownFix = null) {
+    // Two steps, so the rep is never kept waiting on the GPS: the tap opens
+    // the visit at once (the server records the time), then the location is
+    // read and sent in the background (locate below). Far from the place, or
+    // no GPS, is asked about afterwards, without holding up the visit.
+    async function checkIn() {
+        if (busy) return;
+        const openElsewhere = cachedDay(userId)?.visits?.find(v => v.status === 'in_progress' && v._id !== id);
+        if (openElsewhere) { setSheet({ kind: 'other', message: `Check out of ${openElsewhere.place?.name || 'your current visit'} first.`, openId: openElsewhere._id }); return; }
+        const before = data;
+        const tappedAt = new Date().toISOString();
         setBusy('in');
-        let fix = knownFix;
-        if (!fix && !extra.noFixReason) {
-            const loc = await getFix();
-            if (loc.error) { setBusy(''); setSheet({ kind: 'nofix', message: loc.message }); return; }
-            fix = loc.fix;
-        }
-        const r = await sendOrQueue({ path: `/api/cloud/field/visits/${id}/check-in`, body: { fix, ...extra }, label: `Check in at ${visit.place?.name}`, visitId: id });
-        setBusy('');
-        if (r.queued) { toast('No signal. Your check-in is saved on the phone and will be sent.', { icon: '📶' }); return; }
-        if (r.status === 409 && r.data?.code === 'reason_required') { setReason(''); setSheet({ kind: 'offsite', message: r.data.error, fix }); return; }
-        if (r.status === 409 && r.data?.code === 'other_open') { setSheet({ kind: 'other', message: r.data.error, openId: r.data.openVisitId }); return; }
-        if (!r.ok) { toast.error(r.data?.error || 'Could not check in.'); return; }
-        setSheet(null);
+        setData(d => ({ ...d, visit: { ...d.visit, status: 'in_progress', checkIn: { at: tappedAt, fixPending: true } } }));
+        setLoc({ state: 'locating' });
         navigator.vibrate?.(40);
-        toast.success(r.data.reopened ? `Your day is open again. Checked in at ${timeIST(r.data.visit?.checkIn?.at)}.` : r.data.pinned ? `Checked in. ${visit.place?.name} is now on the map.` : `Checked in at ${timeIST(r.data.visit?.checkIn?.at)}.`);
+        const path = `/api/cloud/field/visits/${id}/check-in`;
+        const r = await sendOrQueue({ path, body: { fixLater: true, deviceAt: tappedAt }, label: `Check in at ${visit.place?.name}`, visitId: id });
+        setBusy('');
+        if (r.queued) {
+            toast('No signal. Your check-in is saved on the phone and will be sent.', { icon: '📶' });
+            locate({ afterQueued: true });
+            return;
+        }
+        if (!r.ok) {
+            setData(before);
+            setLoc(null);
+            if (r.status === 409 && r.data?.code === 'other_open') { setSheet({ kind: 'other', message: r.data.error, openId: r.data.openVisitId }); return; }
+            toast.error(r.data?.error || 'Could not check in.');
+            return;
+        }
+        keep(r.data.visit);
+        if (r.data.reopened) toast.success(`Your day is open again. Checked in at ${timeIST(r.data.visit?.checkIn?.at)}.`);
         refresh();
-        load();
+        // An older server takes no fixLater and has already judged... nothing:
+        // it answers 400 fix_required, handled above as an error.
+        locate();
+    }
+
+    async function locate({ afterQueued = false } = {}) {
+        setLoc({ state: 'locating' });
+        const g = await getFix();
+        if (g.error) { setLoc({ state: 'nofix', message: g.message }); return; }
+        const path = `/api/cloud/field/visits/${id}/check-in/location`;
+        const label = `Location for ${visit?.place?.name || 'the check-in'}`;
+        const send = afterQueued || isQueued(`/api/cloud/field/visits/${id}/check-in`) ? enqueue : sendOrQueue;
+        const r = await send({ path, body: { fix: g.fix }, label, visitId: id });
+        if (r.queued) { setLoc({ state: 'queued' }); return; }
+        if (!r.ok) { setLoc({ state: 'error', message: r.data?.error || 'The location was not saved.' }); return; }
+        keep(r.data.visit);
+        setLoc(null);
+        if (r.data.pinned) toast.success(`${visit?.place?.name} is now on the map.`);
+        if (r.data.needsReason) { setReason(''); setSheet({ kind: 'offsite', distanceM: r.data.distanceM, accuracy: g.fix.accuracy }); }
+    }
+
+    async function sendLocationNote(body) {
+        setBusy('note');
+        const r = await sendOrQueue({ path: `/api/cloud/field/visits/${id}/check-in/location`, body, label: `Reason for ${visit?.place?.name}`, visitId: id });
+        setBusy('');
+        if (r.queued) { setSheet(null); setLoc(null); toast('No signal. The reason is saved on the phone and will be sent.', { icon: '📶' }); return; }
+        if (!r.ok) { toast.error(r.data?.error || 'Not saved.'); return; }
+        keep(r.data.visit);
+        setSheet(null);
+        setLoc(null);
+        toast.success('Saved. The office will see it with the visit.');
     }
 
     // ── Check out ─────────────────────────────────────────────────────────
+    // The same two steps: the celebration and the next stop show at once,
+    // worked out from the plan on the phone; the server's figures replace
+    // them when they come, and the location follows in the background.
     async function checkOut(typedLeftAt = '') {
         if (!form.outcome) { toast.error('Choose what came of the visit first.'); return; }
+        if (busy === 'out') return;
+        const before = data;
+        const tappedAt = new Date().toISOString();
+        const leftAtIso = typedLeftAt ? new Date(`${visit.date}T${typedLeftAt}:00+05:30`).toISOString() : tappedAt;
+        const minutes = visit.checkIn?.at ? Math.max(0, Math.round((Date.parse(leftAtIso) - Date.parse(visit.checkIn.at)) / 60000)) : null;
+        const kept = cachedDay(userId)?.visits || [];
+        const next = kept.find(v => v.status === 'planned' && v._id !== id) || null;
+        const doneCount = kept.filter(v => v.status === 'completed' && v._id !== id).length + 1;
         setBusy('out');
-        const loc = typedLeftAt ? {} : await getFix();
-        const body = { fix: loc.fix || null, outcome: form.outcome, notes: form.notes, contacts: form.contacts, nextFollowUp: form.nextFollowUp || null, ...(typedLeftAt ? { leftAt: typedLeftAt } : {}) };
-        const r = await sendOrQueue({ path: `/api/cloud/field/visits/${id}/check-out`, body, label: `Check out of ${visit.place?.name}`, visitId: id });
-        setBusy('');
-        if (r.queued) { toast('No signal. Your check-out is saved on the phone and will be sent.', { icon: '📶' }); return; }
-        if (!r.ok) { toast.error(r.data?.error || 'Could not check out.'); return; }
         setSheet(null);
+        const closed = { ...visit, ...form, status: 'completed', checkOut: { at: leftAtIso, manual: !!typedLeftAt, fixPending: !typedLeftAt }, onSiteMin: minutes };
+        keep(closed);
         navigator.vibrate?.([50, 40, 80]);
-        setDone({ name: visit.place?.name, minutes: r.data.visit?.onSiteMin, summary: r.data.summary, next: r.data.next });
+        setDone({ name: visit.place?.name, minutes, summary: kept.length ? { done: doneCount, total: kept.length } : null, next });
+
+        const path = `/api/cloud/field/visits/${id}/check-out`;
+        const body = { fixLater: !typedLeftAt, deviceAt: tappedAt, outcome: form.outcome, notes: form.notes, contacts: form.contacts, nextFollowUp: form.nextFollowUp || null, ...(typedLeftAt ? { leftAt: typedLeftAt } : {}) };
+        const r = await sendOrQueue({ path, body, label: `Check out of ${visit.place?.name}`, visitId: id });
+        setBusy('');
+        if (r.queued) {
+            toast('No signal. Your check-out is saved on the phone and will be sent.', { icon: '📶' });
+            if (!typedLeftAt) locateOut(true);
+            return;
+        }
+        if (!r.ok) {
+            setDone(null);
+            setData(before);
+            saveVisit(userId, before.visit);
+            toast.error(r.data?.error || 'Could not check out.');
+            return;
+        }
+        keep(r.data.visit);
+        setDone(d => (d ? { ...d, minutes: r.data.visit?.onSiteMin ?? d.minutes, summary: r.data.summary || d.summary, next: r.data.next ?? null } : d));
         refresh();
-        load();
+        if (!typedLeftAt) locateOut(false);
+    }
+
+    async function locateOut(afterQueued) {
+        const g = await getFix();
+        if (g.error) return; // The check-out stands; the board notes its location never came.
+        const send = afterQueued ? enqueue : sendOrQueue;
+        const r = await send({ path: `/api/cloud/field/visits/${id}/check-out/location`, body: { fix: g.fix }, label: `Location for leaving ${visit?.place?.name || 'the visit'}`, visitId: id });
+        if (r.ok) saveVisit(userId, r.data.visit);
     }
 
     async function skip() {
@@ -152,16 +270,19 @@ export default function FieldVisit() {
     // ── Details ───────────────────────────────────────────────────────────
     async function addContact(c) {
         if (!c.name.trim() && !c.phone.trim()) { toast.error('Add at least a name or a phone number.'); return; }
+        edited.current.add('contacts');
         const contacts = [...form.contacts, c].slice(0, MAX_CONTACTS_PER_VISIT);
         setForm(f => ({ ...f, contacts }));
         if (await save({ contacts })) { setDraft(EMPTY_CONTACT); setAdding(false); }
     }
     async function removeContact(i) {
+        edited.current.add('contacts');
         const contacts = form.contacts.filter((_, j) => j !== i);
         setForm(f => ({ ...f, contacts }));
         await save({ contacts });
     }
     async function pickOutcome(outcome) {
+        edited.current.add('outcome');
         setForm(f => ({ ...f, outcome }));
         await save({ outcome });
     }
@@ -229,8 +350,18 @@ export default function FieldVisit() {
                         <span className="vbf-fact">🚗 {formatMinutes(leg.minutes)}{Number.isFinite(leg.km) ? ` · ${formatDistance(leg.km)}` : ''} {leg.from === 'day_start' ? 'from your start' : 'from the last visit'}</span>
                     )}
                     {Number.isFinite(ci?.distanceM) && !ci?.offsite && <span className="vbf-fact">📍 {metres(ci.distanceM)} from the pin</span>}
-                    {ci?.offsite && <span className="vbf-fact vbf-fact--warn">⚠ {metres(ci.distanceM)} away: {ci.offsiteReason}</span>}
+                    {ci?.offsite && (ci.offsiteReason
+                        ? <span className="vbf-fact vbf-fact--warn">⚠ {metres(ci.distanceM)} away: {ci.offsiteReason}</span>
+                        : <button type="button" className="vbf-fact vbf-fact--warn vbf-fact--btn" onClick={() => { setReason(''); setSheet({ kind: 'offsite', distanceM: ci.distanceM, accuracy: ci.fix?.accuracy }); }}>⚠ {metres(ci.distanceM)} away · Add a reason</button>)}
                     {ci?.noFix && <span className="vbf-fact vbf-fact--warn">⚠ No location: {ci.noFixReason}</span>}
+                    {loc?.state === 'locating' && <span className="vbf-fact vbf-fact--quiet" role="status">📡 Finding your location… carry on</span>}
+                    {loc?.state === 'queued' && <span className="vbf-fact vbf-fact--quiet" role="status">📶 Location saved on the phone, sent when the signal is back</span>}
+                    {(loc?.state === 'nofix' || loc?.state === 'error') && ci?.fixPending && (
+                        <button type="button" className="vbf-fact vbf-fact--warn vbf-fact--btn" onClick={() => { setReason(''); setSheet({ kind: 'nofix', message: loc.message }); }}>⚠ Location not found · Fix it</button>
+                    )}
+                    {!loc && ci?.fixPending && live && visit.checkIn?.at && !isQueued(`/api/cloud/field/visits/${id}/check-in/location`) && (
+                        <button type="button" className="vbf-fact vbf-fact--warn vbf-fact--btn" onClick={() => locate()}>⚠ Location not sent · Send it</button>
+                    )}
                     {visit.checkOut?.manual && <span className="vbf-fact vbf-fact--warn">Time left typed in</span>}
                     {visit.checkOut?.auto && <span className="vbf-fact vbf-fact--warn">Closed at end of day</span>}
                 </div>
@@ -258,7 +389,7 @@ export default function FieldVisit() {
             {planned && data.isToday && (
                 <div className="vbf-cta">
                     <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--lg vbf-btn--block" onClick={() => checkIn()} disabled={busy === 'in'}>
-                        {busy === 'in' ? 'Finding you…' : '📍 Check in'}
+                        📍 Check in
                     </button>
                     <button type="button" className="vbf-btn vbf-btn--quiet" onClick={() => { setReason(''); setSheet({ kind: 'skip' }); }}>Skip this visit</button>
                 </div>
@@ -328,7 +459,7 @@ export default function FieldVisit() {
                             className="vbf-textarea"
                             value={form.notes}
                             readOnly={!editable}
-                            onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
+                            onChange={e => { edited.current.add('notes'); setForm(f => ({ ...f, notes: e.target.value })); }}
                             onBlur={saveNotes}
                             placeholder="Products discussed, stock they need, prices asked about…"
                             aria-label="Notes"
@@ -347,7 +478,7 @@ export default function FieldVisit() {
                         {form.outcome === 'follow_up' && (
                             <label className="vbf-field"><span className="vbf-label">Follow up on</span>
                                 <input className="vbf-input" type="date" value={form.nextFollowUp || ''} disabled={!editable}
-                                    onChange={e => { const v = e.target.value; setForm(f => ({ ...f, nextFollowUp: v })); save({ nextFollowUp: v || null }); }} />
+                                    onChange={e => { const v = e.target.value; edited.current.add('nextFollowUp'); setForm(f => ({ ...f, nextFollowUp: v })); save({ nextFollowUp: v || null }); }} />
                             </label>
                         )}
                     </Step>
@@ -365,7 +496,12 @@ export default function FieldVisit() {
                                     <span className="vbf-doc__amt">{docAmount(d)}</span>
                                 </div>
                                 {d.sentBackNote && d.approval === 'sent_back' && <p className="vbf-doc__note">{d.sentBackNote}</p>}
-                                {d.link && <a className="vbf-btn vbf-btn--sm" href={d.link} target="_blank" rel="noopener noreferrer">Open</a>}
+                                {d.link && (
+                                    <div className="vbf-row">
+                                        <ShareButtons doc={d} businessName={me?.business?.name} size="sm" />
+                                        <a className="vbf-btn vbf-btn--sm vbf-btn--ghost" href={d.link} target="_blank" rel="noopener noreferrer">Open</a>
+                                    </div>
+                                )}
                             </div>
                         ))}
                         {data.isToday && visit.clientId && (
@@ -386,7 +522,7 @@ export default function FieldVisit() {
                         </button>
                     ) : (
                         <button type="button" className="vbf-btn vbf-btn--success vbf-btn--lg vbf-btn--block" disabled={!form.outcome || busy === 'out'} onClick={() => checkOut()}>
-                            {busy === 'out' ? 'Checking out…' : '✅ Check out'}
+                            ✅ Check out
                         </button>
                     )}
                     <p className="vbf-onsite" role="timer" aria-live="off">
@@ -403,22 +539,32 @@ export default function FieldVisit() {
 
             {sheet?.kind === 'offsite' && (
                 <Sheet title="You seem far from this place" icon="📍" onClose={() => setSheet(null)}>
-                    <p className="vbf-sheet__text">{sheet.message} {sheet.fix?.accuracy ? `Your GPS is ${describeAccuracy(sheet.fix.accuracy)}.` : ''}</p>
-                    <p className="vbf-sheet__text">You can still check in. Say why, and the office will see it with the visit.</p>
-                    <input className="vbf-input" value={reason} onChange={e => setReason(e.target.value)} placeholder="Met them at their other branch" aria-label="Reason" />
+                    <p className="vbf-sheet__text">
+                        You are checked in. Your phone put you about {metres(sheet.distanceM)} from {visit.place?.name}
+                        {sheet.accuracy ? `, and its GPS is ${describeAccuracy(sheet.accuracy)}` : ''}.
+                    </p>
+                    <p className="vbf-sheet__text">Say why, and the office will see it with the visit.</p>
+                    <div className="vbf-row">
+                        {['GPS is weak inside the building', 'Met them at their other branch', 'The map pin is wrong'].map(r => (
+                            <button key={r} type="button" className={`vbf-chip${reason === r ? ' is-active' : ''}`} onClick={() => setReason(r)}>{r}</button>
+                        ))}
+                    </div>
+                    <input className="vbf-input" value={reason} onChange={e => setReason(e.target.value)} placeholder="Or type a reason" aria-label="Reason" />
                     <div className="vbf-sheet__actions">
-                        <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--block" disabled={!reason.trim() || busy === 'in'} onClick={() => checkIn({ offsiteReason: reason }, sheet.fix)}>Check in anyway</button>
-                        <button type="button" className="vbf-btn vbf-btn--ghost vbf-btn--block" onClick={() => { setSheet(null); checkIn(); }}>Try the GPS again</button>
+                        <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--block" disabled={!reason.trim() || busy === 'note'} onClick={() => sendLocationNote({ offsiteReason: reason })}>Save reason</button>
+                        <button type="button" className="vbf-btn vbf-btn--ghost vbf-btn--block" onClick={() => setSheet(null)}>Later</button>
                     </div>
                 </Sheet>
             )}
             {sheet?.kind === 'nofix' && (
                 <Sheet title="Location not found" icon="📡" onClose={() => setSheet(null)}>
-                    <p className="vbf-sheet__text">{sheet.message}</p>
-                    <input className="vbf-input" value={reason} onChange={e => setReason(e.target.value)} placeholder="Why check in without location?" aria-label="Reason" />
+                    <p className="vbf-sheet__text">You are checked in. {sheet.message}</p>
                     <div className="vbf-sheet__actions">
-                        <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--block" onClick={() => { setSheet(null); checkIn(); }}>Try again</button>
-                        <button type="button" className="vbf-btn vbf-btn--ghost vbf-btn--block" disabled={!reason.trim()} onClick={() => checkIn({ noFixReason: reason })}>Check in without location</button>
+                        <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--block" onClick={() => { setSheet(null); locate(); }}>Try the GPS again</button>
+                    </div>
+                    <input className="vbf-input" value={reason} onChange={e => setReason(e.target.value)} placeholder="Or say why there is no location" aria-label="Reason" />
+                    <div className="vbf-sheet__actions">
+                        <button type="button" className="vbf-btn vbf-btn--ghost vbf-btn--block" disabled={!reason.trim() || busy === 'note'} onClick={() => sendLocationNote({ noFixReason: reason })}>Save without location</button>
                     </div>
                 </Sheet>
             )}

@@ -20,7 +20,7 @@ function todayAtIst(hhmm, dayKey) {
 
 /**
  * POST /api/cloud/field/visits/[id]/check-out
- *   { fix, deviceAt, outcome, notes?, contacts?, nextFollowUp?, leftAt? }
+ *   { fix | fixLater: true, deviceAt, outcome, notes?, contacts?, nextFollowUp?, leftAt? }
  *
  * Records leaving: time on site, what came of it (required), and the notes
  * and people met. `leftAt` ('HH:MM') is for a check-out forgotten at the door:
@@ -58,7 +58,10 @@ export async function POST(req, context) {
 
         // What the fix itself gives away, against the check-in and the
         // place's pin. Kept on the visit for the office; the phone is not sent it.
-        const fix = sanitizeFix(body.fix);
+        // fixLater: the phone sends the GPS reading afterwards, to
+        // check-out/location, so the rep is not kept at the door waiting on it.
+        const fixLater = body.fixLater === true && !manual;
+        const fix = fixLater ? null : sanitizeFix(body.fix);
         const device = describeDevice(req.headers);
         const client = visit.clientId && ObjectId.isValid(String(visit.clientId))
             ? await db.collection('tenant_clients').findOne({ _id: new ObjectId(String(visit.clientId)), tenantId }, { projection: { geo: 1 } })
@@ -77,7 +80,7 @@ export async function POST(req, context) {
             notes: body.notes !== undefined ? sanitizeNotes(body.notes) : (visit.notes || ''),
             contacts,
             nextFollowUp: body.nextFollowUp !== undefined ? (isDayKey(body.nextFollowUp) ? body.nextFollowUp : null) : (visit.nextFollowUp || null),
-            checkOut: { at, deviceAt: body.deviceAt || null, timeSource: source, fix, manual, device: device.label },
+            checkOut: { at, deviceAt: body.deviceAt || null, timeSource: source, fix, ...(fixLater ? { fixPending: true } : {}), manual, device: device.label },
             onSiteMin: minutesBetween(checkInAt, at),
             updatedAt: now,
         };
@@ -96,7 +99,8 @@ export async function POST(req, context) {
         const orders = (fresh.documents || []);
         if (orders.length) bits.push(`${orders.length} document${orders.length === 1 ? '' : 's'}, ${formatRupees(orders.reduce((x, d) => x + (Number(d.grandTotal) || 0), 0))}`);
         const flags = [];
-        if (visit.checkIn?.offsite) flags.push(`⚠ Checked in ${formatDistance((visit.checkIn.distanceM || 0) / 1000)} from the pin: "${visit.checkIn.offsiteReason}"`);
+        if (visit.checkIn?.offsite) flags.push(`⚠ Checked in ${formatDistance((visit.checkIn.distanceM || 0) / 1000)} from the pin${visit.checkIn.offsiteReason ? `: "${visit.checkIn.offsiteReason}"` : ', no reason given'}`);
+        if (visit.checkIn?.fixPending) flags.push('⚠ The check-in location has not come in from the phone');
         if (visit.checkIn?.noFix) flags.push(`⚠ Checked in without location: "${visit.checkIn.noFixReason}"`);
         if (manual) flags.push('⚠ Check-out time typed in');
         for (const w of [...(visit.warnings || []), ...warnings]) flags.push(`⚠ ${w.text}`);
@@ -109,7 +113,7 @@ export async function POST(req, context) {
             link: `/cloud/dashboard/field?visit=${visit._id}`,
             refs: { visitId: String(visit._id), employeeId, date: visit.date },
             actor: { employeeId, name: employee.name },
-        });
+        }, { background: true });
 
         const next = visit.date === today
             ? await db.collection(VISITS).find({ tenantId, employeeId, date: today, status: 'planned' }).sort({ seq: 1 }).limit(1).next()
