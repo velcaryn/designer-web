@@ -25,7 +25,11 @@ was built in the Velcaryn repo as "Velcaryn Cloud" and moved here in September
    and sends the Telegram alert.
 2. An admin approves it at `/admin/cloud/requests`, setting the username,
    password, document prefix and brand colour. Only now can anyone sign in.
-3. The tenant signs in at `/cloud/login`.
+3. The tenant signs in at `/cloud/login`. A password pasted with a stray
+   space or tab at the end still signs in: the sign-in tries it as typed,
+   then without them (`lib/cloud/signInPassword.js`). An unknown username
+   is compared against a well-formed cost-12 dummy hash, the same number
+   of times, so it takes as long to refuse as a wrong password.
 
 ## The database
 
@@ -361,6 +365,8 @@ already typed is kept.
   redirect is unwrapped from its `continue` address, not fetched. Nothing
   else is ever requested, so a link cannot point the server at an internal
   address or another site, and only the parsed fields leave the resolver.
+  A connection dropped before Google answers is tried again, up to three
+  attempts 200 ms apart; a timeout is not.
 - Google is a third party, so this fails open: when it does not answer, the
   form asks for the details to be typed. `places/from-link` (rep and office)
   allows 30 reads a user per 10 minutes (`LIMITS.mapsLink`).

@@ -9,6 +9,7 @@ import { NOT_DELETED } from '@/lib/userLifecycle';
 import { describeDevice, sanitizeDeviceId } from '@/lib/cloud/field/device';
 import { istTime } from '@/lib/cloud/field/geo';
 import { notify } from '@/lib/cloud/notify';
+import { passwordTries, DUMMY_PASSWORD_HASH } from '@/lib/cloud/signInPassword';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,11 +42,17 @@ export async function POST(req) {
             ...NOT_DELETED,
         });
 
-        // Constant-time comparison even when user not found (prevents timing attacks)
-        const dummyHash = '$2b$12$invalidhashfortimingnormalization000000000000000000000';
-        const passwordOk = user
-            ? await bcrypt.compare(password, user.passwordHash)
-            : await bcrypt.compare(password, dummyHash).then(() => false);
+        // A password pasted with a stray space or tab at the end still signs
+        // in (passwordTries). The same comparisons run, at the same cost,
+        // whether or not the username exists, so the time taken never says
+        // which usernames are real.
+        let passwordOk = false;
+        for (const attempt of passwordTries(password)) {
+            if (await bcrypt.compare(attempt, user?.passwordHash || DUMMY_PASSWORD_HASH)) {
+                passwordOk = Boolean(user);
+                break;
+            }
+        }
 
         if (!user || !passwordOk) {
             return NextResponse.json({ error: 'Invalid username or password.' }, { status: 401 });

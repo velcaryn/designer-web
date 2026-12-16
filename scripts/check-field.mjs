@@ -6,7 +6,9 @@
  *     clamping, travel legs, a day's totals and the streak, against values
  *     worked out by hand.
  *  2. The fence: a 'field' session reaches the field API and the session
- *     route and nothing else; a 'field' user holds no module right.
+ *     route and nothing else; a 'field' user holds no module right. Sign-in:
+ *     a stray space or tab at the end of a pasted password still signs in,
+ *     and a wrong username takes as long as a wrong password.
  *  3. Every rep route goes through getFieldUser(), every office route
  *     through permissionDenied(user, 'field').
  *  4. What a rep can be sent: no cost price from the catalog, no bank
@@ -35,6 +37,8 @@ import { sanitizeContacts, formatMinutes, formatDistance, missingQuotePrices, un
 import { firstUrl, mapsLinkKind, parseMapsUrl, sanitizePin, sanitizeMapsUrl, guessArea, textBesideUrl } from '../lib/cloud/field/mapsLink.js';
 import { resolveMapsLink } from '../lib/cloud/field/mapsResolve.js';
 import { fieldSessionMayCall, fieldSessionCurrent } from '../lib/cloud/field/fence.js';
+import { passwordTries, DUMMY_PASSWORD_HASH } from '../lib/cloud/signInPassword.js';
+import bcrypt from 'bcryptjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const failures = [];
@@ -249,6 +253,23 @@ function splitSelectors(list) {
     const login = read('app/api/cloud/auth/route.js');
     check(/if \(role === 'field'\) \{\s*sid = randomUUID\(\);/.test(login) && /\$set: \{ fieldSession: \{ id: sid,/.test(login) && /\.\.\.\(sid \? \{ sid \} : \{\}\)/.test(login), 'app/api/cloud/auth/route.js: a field sign-in does not take a new session id into the account and the token');
     check(sanitizeDeviceId('0123456789abcdef0123456789abcdef') === '0123456789abcdef0123456789abcdef' && sanitizeDeviceId('x') === '' && sanitizeDeviceId('a b c d e f g h') === '' && sanitizeDeviceId({}) === '', 'one phone: sanitizeDeviceId lets through something that is not a plain id');
+
+    // Sign-in: what was typed first, then without a stray space or tab at the end; nothing else is changed.
+    const tries = (p) => JSON.stringify(passwordTries(p));
+    for (const [typed, want, what] of [
+        ['Pass@0101\t', ['Pass@0101\t', 'Pass@0101'], 'a tab at the end is not dropped on the second try'],
+        ['Pass@0101  ', ['Pass@0101  ', 'Pass@0101'], 'spaces at the end are not dropped on the second try'],
+        ['Pass@0101', ['Pass@0101'], 'a clean password is tried twice'],
+        [' Pass@0101', [' Pass@0101'], 'a space at the start is dropped (only the end is forgiven)'],
+        ['Pass 0101', ['Pass 0101'], 'a space inside a password is touched'],
+        ['   ', ['   '], 'a password of only spaces is tried as an empty one'],
+    ]) check(tries(typed) === JSON.stringify(want), `sign-in: ${what}`);
+    check(/for \(const attempt of passwordTries\(password\)\)/.test(login) && /bcrypt\.compare\(attempt, user\?\.passwordHash \|\| DUMMY_PASSWORD_HASH\)/.test(login), 'app/api/cloud/auth/route.js: sign-in does not try passwordTries(), against the dummy hash when the username is unknown');
+    // A malformed dummy hash is answered at once, so a wrong username would answer faster than a wrong password.
+    const dummyStart = Date.now();
+    const dummyMatched = await bcrypt.compare('anything', DUMMY_PASSWORD_HASH).catch(() => 'threw');
+    const dummyMs = Date.now() - dummyStart;
+    check(dummyMatched === false && dummyMs >= 40 && /^\$2[aby]\$12\$[./A-Za-z0-9]{53}$/.test(DUMMY_PASSWORD_HASH), `sign-in: the dummy hash is not a well-formed cost-12 bcrypt hash (answered ${dummyMatched} in ${dummyMs} ms), so an unknown username is told apart by its speed`);
     const perms = read('lib/permissions.js');
     check(/if \(role === 'field'\) return false;/.test(perms), "lib/permissions.js: hasPermission no longer refuses every module to role 'field'");
     check(/\{ key: 'field', label: 'Field Sales' \}/.test(perms), 'lib/permissions.js: the Field Sales module is missing');
@@ -517,8 +538,25 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     const r6 = await resolveMapsLink(`Kauvery Hospital Tirunelveli\nN Bypass Rd, Vannarpettai\n${SHORT}`, { fetchImpl: pinOnly });
     check(r6?.name === 'Kauvery Hospital Tirunelveli' && r6.address === 'N Bypass Rd, Vannarpettai' && r6.area === '' && r6.lat === 8.7336, 'resolver: the name shared beside a link is not used when the link has none');
     let threw = false;
-    try { await resolveMapsLink(SHORT, { fetchImpl: async () => { throw new Error('offline'); } }); } catch { threw = true; }
+    let offlineCalls = 0;
+    try { await resolveMapsLink(SHORT, { fetchImpl: async () => { offlineCalls += 1; throw new Error('offline'); } }); } catch { threw = true; }
     check(threw, 'resolver: a network failure is swallowed inside the resolver (the routes, not it, fail open)');
+    check(offlineCalls === 3, `resolver: a connection that keeps dropping is tried ${offlineCalls} times, not 3`);
+    // Google drops some connections at once: a later try goes through. A timeout is not tried again.
+    let attempts = 0;
+    const dropsFirst = async () => {
+        attempts += 1;
+        if (attempts === 1) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } });
+        return { status: 302, ok: false, headers: { get: (k) => (String(k).toLowerCase() === 'location' ? LONG : null) }, text: async () => '' };
+    };
+    const r7 = await resolveMapsLink(SHORT, { fetchImpl: dropsFirst }).catch(() => null);
+    check(r7?.lat === 8.733618 && attempts === 2, `resolver: a connection Google dropped is not tried again (${attempts} attempt(s))`);
+    let timeouts = 0;
+    let timedOut = false;
+    try {
+        await resolveMapsLink(SHORT, { fetchImpl: async () => { timeouts += 1; throw Object.assign(new Error('timed out'), { name: 'TimeoutError' }); } });
+    } catch { timedOut = true; }
+    check(timedOut && timeouts === 1, `resolver: a timeout is tried again (${timeouts} attempts), doubling the wait`);
 
     // Both routes: limited per user, and Google failing never fails the form.
     for (const f of ['app/api/cloud/field/places/from-link/route.js', 'app/api/cloud/erp/field/places/from-link/route.js']) {
@@ -534,4 +572,4 @@ if (failures.length) {
     for (const f of failures.slice(0, 40)) console.error(`  - ${f}`);
     process.exit(1);
 }
-console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads and prices, one phone per login, location warnings kept from the phone, open quotes, scoped styles, sized spans, field headers, Maps links and the resolver)');
+console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads and prices, one phone per login, location warnings kept from the phone, open quotes, scoped styles, sized spans, field headers, Maps links and the resolver, sign-in passwords)');
