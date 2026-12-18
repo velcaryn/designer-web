@@ -23,6 +23,9 @@
  *  1b. Devices and location warnings: what a request says about the device,
  *     and what a fix gives away (a computer, a jump, a repeat, on the pin,
  *     leaving from far away). 4a: the warnings never reach the phone.
+ *  8. The office's board: when a follow-up is due and when it is answered,
+ *     an open day counted to now (not midnight), the office's note kept from
+ *     the phone and its PATCH unable to touch the rep's record.
  *  6. Google Maps links: what a long link says, which hosts count, and that a
  *     short link is followed only to Google's Maps hosts (a fake fetch proves
  *     it without a network).
@@ -32,7 +35,8 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { haversineM, offsiteCheck, canPinFrom, sanitizeFix, istDayKey, istTime, isDayKey, addDays, dayKeysBetween, monthKeys, directionsLink, GEOFENCE_M, locationWarnings, fixesOfVisits, JUMP_KMH } from '../lib/cloud/field/geo.js';
 import { describeDevice, sanitizeDeviceId } from '../lib/cloud/field/device.js';
-import { eventTime, minutesBetween, travelLeg, previousEvent, daySummary, fieldReport, fullDayStreak } from '../lib/cloud/field/metrics.js';
+import { eventTime, minutesBetween, travelLeg, previousEvent, daySummary, fieldReport, fullDayStreak, openDayClose } from '../lib/cloud/field/metrics.js';
+import { dueState, openFollowUpsFrom } from '../lib/cloud/field/followupRules.js';
 import { sanitizeContacts, formatMinutes, formatDistance, missingQuotePrices, unpricedQuoteMessage, repPrice, MAX_REP_PRICE, guessPlaceType, mergeLinkedPlace, sanitizeNewPlace, placeLocationFields, isSamePlace } from '../lib/cloud/field/constants.js';
 import { firstUrl, mapsLinkKind, parseMapsUrl, sanitizePin, sanitizeMapsUrl, guessArea, textBesideUrl } from '../lib/cloud/field/mapsLink.js';
 import { resolveMapsLink } from '../lib/cloud/field/mapsResolve.js';
@@ -614,9 +618,61 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     check(shareSrc.indexOf('Share PDF') > -1 && shareSrc.indexOf('Share PDF') < shareSrc.indexOf('Share link'), 'share: the PDF is not the first choice');
 }
 
+// ── 8. The office's board: follow-ups, office notes, an open day ────────────
+{
+    check(dueState(null, '2026-12-18').kind === 'none', 'dueState: no date is not "none"');
+    check(dueState('2026-12-16', '2026-12-18').kind === 'overdue' && dueState('2026-12-16', '2026-12-18').days === 2, 'dueState: two days late is not overdue by 2');
+    check(dueState('2026-12-18', '2026-12-18').kind === 'today', 'dueState: today is not today');
+    check(dueState('2026-12-21', '2026-12-18').kind === 'soon' && dueState('2026-12-22', '2026-12-18').kind === 'later', 'dueState: soon is within 3 days');
+
+    const fu = (id, client, date, extra = {}) => ({ _id: id, clientId: client, date, status: 'completed', outcome: 'follow_up', place: { name: id }, ...extra });
+    const sources = [
+        fu('revisited', 'c1', '2026-12-16', { nextFollowUp: '2026-12-17' }),
+        fu('planned', 'c2', '2026-12-16', { nextFollowUp: '2026-12-15' }),
+        fu('closed', 'c3', '2026-12-16', { followUpClosed: { at: new Date() } }),
+        fu('older', 'c4', '2026-12-10'),
+        fu('newer', 'c4', '2026-12-16', { nextFollowUp: '2026-12-18' }),
+        fu('nodate', 'c5', '2026-12-17'),
+    ];
+    const others = [
+        { _id: 'x1', clientId: 'c1', date: '2026-12-17', status: 'completed' },
+        { _id: 'x2', clientId: 'c2', date: '2026-12-19', status: 'planned' },
+        { _id: 'x3', clientId: 'c5', date: '2026-12-17', status: 'completed' },
+    ];
+    const open = openFollowUpsFrom(sources, others, '2026-12-18');
+    const ids = open.map(o => o.visitId);
+    check(!ids.includes('revisited'), 'follow-ups: a place visited again still shows its follow-up');
+    check(!ids.includes('closed'), 'follow-ups: one the office marked done still shows');
+    check(ids.includes('planned') && open.find(o => o.visitId === 'planned').planned?.date === '2026-12-19', 'follow-ups: one planned again is dropped or does not say for when');
+    check(ids.includes('newer') && !ids.includes('older'), 'follow-ups: the latest visit does not speak for the place');
+    check(ids.includes('nodate'), 'follow-ups: a completed visit the same day answered a follow-up made that day');
+    check(ids.join() === 'planned,newer,nodate', `follow-ups: not most urgent first (${ids.join()})`);
+
+    const now = new Date('2026-12-18T03:55:00Z'); // 9:25 am IST
+    check(openDayClose('2026-12-18', now).getTime() === now.getTime(), 'reports: an open day today counts on past now');
+    check(openDayClose('2026-12-17', now).toISOString() === '2026-12-17T18:29:59.000Z', 'reports: an open past day does not close at its last minute');
+    const rep = fieldReport({
+        visits: [{ _id: 'v', employeeId: 'e', date: '2026-12-18', status: 'in_progress', planned: true, checkIn: { at: '2026-12-18T03:22:00Z' } }],
+        days: [{ employeeId: 'e', date: '2026-12-18', start: { at: '2026-12-18T03:03:00Z' } }],
+        employees: [{ _id: 'e', name: 'E' }], now,
+    });
+    check(rep.reps[0].perDay[0].onSiteMin === 33, `reports: a visit in progress today counts to midnight (${rep.reps[0].perDay[0].onSiteMin} min)`);
+
+    // The office's note is the office's: never in what the phone is sent.
+    const server = read('lib/cloud/field/server.js');
+    const pv = server.slice(server.indexOf('export function publicVisit'), server.indexOf('export function officeVisit')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    check(!/office|followUpClosed/.test(pv), 'publicVisit: the office note or follow-up close reaches the phone');
+    const patch = read('app/api/cloud/erp/field/visits/[id]/route.js');
+    check(/export async function PATCH/.test(patch) && !/\.\.\.body/.test(patch), 'office PATCH: the body is spread into the visit');
+    check(!/\$set: \{[^}]*\b(outcome|notes|contacts)\b/.test(patch), "office PATCH: it rewrites the rep's own record");
+    check(/followUpClosed: null/.test(read('app/api/cloud/erp/field/plans/route.js')), 'planner: a follow-up the office marked done is still offered');
+    // The board runs in the order things happened, so each leg sits under the stop it came from.
+    check(/visitedOrder\(visits\)/.test(read('app/(erp)/cloud/dashboard/field/page.js')), 'board: stops are not shown in the order they were visited');
+}
+
 if (failures.length) {
     console.error(`check:field - ${failures.length} problem(s):`);
     for (const f of failures.slice(0, 40)) console.error(`  - ${f}`);
     process.exit(1);
 }
-console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads and prices, one phone per login, location warnings kept from the phone, open quotes, scoped styles, sized spans, field headers, Maps links and the resolver, sign-in passwords, two-step check-in and check-out, background alerts, kept plan, PDF first)');
+console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads and prices, one phone per login, location warnings kept from the phone, open quotes, scoped styles, sized spans, field headers, Maps links and the resolver, sign-in passwords, two-step check-in and check-out, background alerts, kept plan, PDF first, follow-ups, office notes, open-day totals)');

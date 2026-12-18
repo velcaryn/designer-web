@@ -1,6 +1,6 @@
 'use client';
 /** Small pieces shared by the Field Board, Planner and Reports. */
-import { formatMinutes } from '@/lib/cloud/field/constants';
+import { formatMinutes, outcomeLabel } from '@/lib/cloud/field/constants';
 
 const TZ = 'Asia/Kolkata';
 
@@ -77,4 +77,75 @@ export function visitFlags(v) {
 export function legText(leg) {
     if (!leg || !Number.isFinite(leg.minutes)) return '';
     return `${formatMinutes(leg.minutes)}${Number.isFinite(leg.km) ? ` · ${leg.km.toFixed(1)} km` : ''} ${leg.from === 'day_start' ? 'from day start' : 'from last stop'}`;
+}
+
+/** How each outcome reads on the board: an icon and words always, a tone for the badge. */
+export const OUTCOME_META = {
+    order: { icon: '🧾', tone: 'success' },
+    follow_up: { icon: '📅', tone: 'info' },
+    info: { icon: '💬', tone: 'neutral' },
+    not_met: { icon: '🚪', tone: 'warning' },
+    not_interested: { icon: '✋', tone: 'danger' },
+};
+
+/** The visit's state as one badge: an outcome once done, otherwise where it stands. */
+export function VisitBadge({ v }) {
+    if (v.status === 'completed' && v.outcome) {
+        const m = OUTCOME_META[v.outcome] || { icon: '•', tone: 'neutral' };
+        return <span className={`vfo-badge vfo-badge--${m.tone}`}><span aria-hidden="true">{m.icon}</span> {outcomeLabel(v.outcome)}</span>;
+    }
+    if (v.status === 'in_progress') return <span className="vfo-badge vfo-badge--active"><span aria-hidden="true">📍</span> There now</span>;
+    if (v.status === 'skipped') return <span className="vfo-badge vfo-badge--neutral"><span aria-hidden="true">⏭</span> Skipped</span>;
+    return <span className="vfo-badge vfo-badge--plain"><span aria-hidden="true">🗒</span> Not visited yet</span>;
+}
+
+/** A person met, in one line: "Thamgam, Purchase · 77085 05686". */
+export function contactLine(c) {
+    const who = [c.name, c.designation].filter(Boolean).join(', ');
+    return [who || 'Name not taken', c.phone].filter(Boolean).join(' · ');
+}
+
+/**
+ * What the rep did not record on a finished visit, in the office's words.
+ * Nothing is required on the phone, so the board says plainly what is missing
+ * rather than leaving a blank the eye skips over.
+ */
+export function reportGaps(v) {
+    if (v.status !== 'completed') return [];
+    const gaps = [];
+    const named = (v.contacts || []).some(c => c.name);
+    if (!named && v.outcome !== 'not_met') gaps.push((v.contacts || []).length ? 'Person met has no name' : 'No person met recorded');
+    if (!String(v.notes || '').trim()) gaps.push('No notes');
+    if (v.outcome === 'follow_up' && !v.nextFollowUp) gaps.push('Follow-up has no date');
+    return gaps;
+}
+
+/**
+ * The day's visits in the order they happened: visited ones by check-in
+ * time, then the one in progress, then skipped, then those not reached, in
+ * plan order. A travel leg is measured from the stop actually before it, so
+ * only this order lets each leg sit under the stop it came from.
+ */
+export function visitedOrder(visits) {
+    const at = (v) => (v.checkIn?.at ? new Date(v.checkIn.at).getTime() : Infinity);
+    const rank = (v) => (v.checkIn?.at ? 0 : v.status === 'skipped' ? 1 : 2);
+    return [...visits].sort((a, b) => rank(a) - rank(b) || at(a) - at(b) || (a.seq || 0) - (b.seq || 0));
+}
+
+/** "28 min · 2.5 km from day start", or "… from Sneka Mind Care Center". */
+export function legFrom(leg, visitsById) {
+    if (!leg || !Number.isFinite(leg.minutes)) return '';
+    const from = leg.from === 'day_start' ? 'day start' : (visitsById.get(String(leg.fromVisitId))?.place?.name || 'the stop before');
+    return `${formatMinutes(leg.minutes)}${Number.isFinite(leg.km) ? ` · ${leg.km.toFixed(1)} km` : ''} from ${from}`;
+}
+
+/** A follow-up's due date, in words and a tone. */
+export function dueText(state, due) {
+    switch (state?.kind) {
+        case 'overdue': return { text: `Overdue ${state.days} day${state.days === 1 ? '' : 's'} (${dayIST(due)})`, tone: 'danger' };
+        case 'today': return { text: 'Due today', tone: 'warning' };
+        case 'soon': return { text: `Due ${dayIST(due)}`, tone: 'info' };
+        case 'later': return { text: `Due ${dayIST(due)}`, tone: 'neutral' };
+        default: return { text: 'No date set', tone: 'warning' };
+    }
 }

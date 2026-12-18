@@ -153,3 +153,175 @@
 .vc-app .vfo-stop.is-open .vfo-stop__chev { transform: rotate(180deg); }
 .vc-app .vfo-stop__more { margin: 4px 0 10px 36px; padding: var(--space-2) 0 var(--space-2) var(--space-3); border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: var(--space-2); }
 @media (prefers-reduced-motion: reduce) { .vc-app .vfo-stop__chev { transition: none; } }
+
+/* ── Field board, 2026-12 redesign ──
+   One full-width section per rep: state, six figures, outcome filters, then
+   one row per stop that reads without opening. Missing information is shown
+   as words in .vfo-none, never as an empty cell. */
+.vc-app .vfo-daynav { display: flex; align-items: center; gap: 6px; }
+.vc-app .vfo-btn--icon { min-width: 40px; padding: 8px; }
+.vc-app .vfo-input--sm { min-height: 34px; padding: 4px 8px; font-size: 13px; }
+.vc-app .vfo-field--inline { flex-direction: row; align-items: center; gap: 8px; }
+
+.vc-app .vfo-tabs { display: flex; gap: var(--space-1); border-bottom: 1.5px solid var(--border); }
+.vc-app .vfo-tab {
+    display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 16px; margin-bottom: -1.5px;
+    border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--text-secondary);
+    font: inherit; font-size: 14.5px; font-weight: var(--weight-bold); cursor: pointer;
+}
+.vc-app .vfo-tab.is-active { color: var(--text-primary); border-bottom-color: var(--accent); }
+.vc-app .vfo-count { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 7px; border-radius: var(--radius-full); font-size: 12px; background: var(--status-neutral-bg); color: var(--status-neutral-fg); font-variant-numeric: tabular-nums; }
+.vc-app .vfo-count--warn { background: var(--status-warning-bg); color: var(--status-warning-fg); }
+
+.vc-app .vfo-rep { gap: var(--space-4); padding: var(--space-5); }
+.vc-app .vfo-rep__head { align-items: center; flex-wrap: wrap; }
+.vc-app .vfo-rep__who { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.vc-app .vfo-avatar { width: 44px; height: 44px; flex: none; border-radius: var(--radius-full); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; background: var(--accent-subtle); color: var(--accent); }
+.vc-app .vfo-rep .vfo-rep__name { font-size: 19px; }
+.vc-app .vfo-rep .vfo-state { font-size: 13px; padding: 6px 14px; }
+.vc-app .vfo-rep__alerts { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--status-warning-bg); border: 1px solid var(--status-warning-border); }
+.vc-app .vfo-rep__alerts .vfo-flag { font-size: 12.5px; }
+
+.vc-app .vfo-kpis--day { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.vc-app .vfo-kpis--day .vfo-kpi { gap: 4px; background: var(--surface); }
+.vc-app .vfo-kpi__of { font-size: 13px; font-weight: var(--weight-semibold); color: var(--text-secondary); }
+.vc-app .vfo-kpi__value--sm { font-size: 17px; }
+.vc-app .vfo-kpi--warn { border-color: var(--status-warning-border); background: var(--status-warning-bg); }
+.vc-app .vfo-kpi--warn .vfo-kpi__note { color: var(--status-warning-fg); }
+
+.vc-app .vfo-listbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.vc-app .vfo-listbar__end { display: flex; align-items: center; gap: var(--space-2); }
+.vc-app .vfo-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.vc-app .vfo-chip {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 12px; border-radius: var(--radius-full);
+    border: 1.5px solid var(--border); background: var(--surface); color: var(--text-primary);
+    font: inherit; font-size: 13px; font-weight: var(--weight-semibold); cursor: pointer;
+}
+.vc-app .vfo-chip--warn { border-color: var(--status-warning-border); }
+.vc-app .vfo-chip.is-active { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }
+.vc-app .vfo-chip__n { font-variant-numeric: tabular-nums; font-weight: 800; opacity: 0.8; }
+.vc-app .vfo-seg { display: inline-flex; border: 1.5px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+.vc-app .vfo-seg__btn { min-height: 34px; padding: 4px 12px; border: 0; background: var(--surface); color: var(--text-secondary); font: inherit; font-size: 12.5px; font-weight: var(--weight-bold); cursor: pointer; }
+.vc-app .vfo-seg__btn + .vfo-seg__btn { border-left: 1.5px solid var(--border); }
+.vc-app .vfo-seg__btn.is-active { background: var(--accent-subtle); color: var(--accent); }
+
+/* Badges and pills: an icon and words, a tone behind them. */
+.vc-app .vfo-badge, .vc-app .vfo-pill { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 3px 10px; border-radius: var(--radius-full); font-size: 12.5px; font-weight: var(--weight-bold); line-height: 1.35; border: 1px solid transparent; }
+.vc-app .vfo-pill { font-weight: var(--weight-semibold); }
+.vc-app .vfo-badge--success, .vc-app .vfo-pill--success { background: var(--status-success-bg); color: var(--status-success-fg); border-color: var(--status-success-border); }
+.vc-app .vfo-badge--info, .vc-app .vfo-pill--info { background: var(--status-info-bg); color: var(--status-info-fg); border-color: var(--status-info-border); }
+.vc-app .vfo-badge--neutral, .vc-app .vfo-pill--neutral { background: var(--status-neutral-bg); color: var(--status-neutral-fg); border-color: var(--status-neutral-border); }
+.vc-app .vfo-badge--warning, .vc-app .vfo-pill--warning { background: var(--status-warning-bg); color: var(--status-warning-fg); border-color: var(--status-warning-border); }
+.vc-app .vfo-badge--danger, .vc-app .vfo-pill--danger { background: var(--status-danger-bg); color: var(--status-danger-fg); border-color: var(--status-danger-border); }
+.vc-app .vfo-badge--active { background: var(--status-active-bg); color: var(--status-active-fg); border-color: var(--status-active-border); }
+.vc-app .vfo-badge--plain { background: transparent; color: var(--text-secondary); border-color: var(--border); }
+.vc-app .vfo-none { font-size: 12.5px; font-style: italic; color: var(--text-tertiary); }
+.vc-app .vfo-ok { font-size: 12.5px; font-weight: var(--weight-semibold); color: var(--status-success-fg); }
+
+/* The stop list. A grid of rows; the container decides the layout, so it reads in a narrow window too. */
+.vc-app .vfo-visits { container: visits / inline-size; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; background: var(--surface); }
+.vc-app .vfo-visits__none { padding: var(--space-4); }
+.vc-app .vfo-vitem + .vfo-vitem { border-top: 1px solid var(--border); }
+.vc-app .vfo-vrow {
+    display: grid; grid-template-columns: 96px minmax(170px, 1.25fr) minmax(130px, 1fr) 168px minmax(120px, 0.9fr) minmax(170px, 1.5fr) 18px;
+    gap: var(--space-3); align-items: start; width: 100%; padding: 12px 14px;
+    border: 0; border-left: 4px solid transparent; background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.vc-app .vfo-vrow--head { cursor: default; padding-top: 9px; padding-bottom: 9px; font-size: 11px; font-weight: var(--weight-bold); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); background: var(--surface-sunken); border-bottom: 1px solid var(--border); }
+.vc-app .vfo-vrow.is-done { border-left-color: var(--status-success-border); }
+.vc-app .vfo-vrow.is-live { border-left-color: var(--status-active-fg); background: var(--status-active-bg); }
+.vc-app .vfo-vrow.is-skipped { border-left-color: var(--status-neutral-border); }
+.vc-app .vfo-vrow.is-planned { border-left-color: var(--border); }
+.vc-app .vfo-vrow.is-open { background: var(--surface-sunken); }
+.vc-app .vfo-vrow > span { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.vc-app .vfo-vrow__time { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.vc-app .vfo-vrow__time strong { font-size: 14px; color: var(--text-primary); }
+.vc-app .vfo-vrow__dur { width: fit-content; margin-top: 2px; padding: 1px 8px; border-radius: var(--radius-full); background: var(--accent-subtle); color: var(--accent); font-size: 12px; font-weight: var(--weight-bold); }
+.vc-app .vfo-vrow__name { font-size: 14px; font-weight: var(--weight-bold); color: var(--text-primary); overflow-wrap: anywhere; }
+.vc-app .vfo-vrow__sub { font-size: 12px; color: var(--text-secondary); }
+.vc-app .vfo-vrow__met { color: var(--text-primary); overflow-wrap: anywhere; }
+.vc-app .vfo-vrow__notetext { color: var(--text-primary); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.vc-app .vfo-vrow__office { font-size: 12px; color: var(--status-info-fg); overflow-wrap: anywhere; }
+.vc-app .vfo-vrow__label { display: none; font-size: 10.5px; font-weight: var(--weight-bold); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); }
+.vc-app .vfo-vrow__chev { color: var(--text-tertiary); margin-top: 2px; transition: transform 0.15s ease; }
+.vc-app .vfo-vrow.is-open .vfo-vrow__chev { transform: rotate(180deg); }
+.vc-app .vfo-vrow .vfo-followtag { margin: 0; }
+.vc-app .vfo-vrow .vfo-flag { font-size: 12px; }
+.vc-app .vfo-leg2 { padding: 6px 14px 0 18px; font-size: 12px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.vc-app .vfo-leg2.is-long { color: var(--status-warning-fg); }
+.vc-app .vfo-vrow__more { padding: var(--space-3) var(--space-4) var(--space-4); background: var(--surface-sunken); border-top: 1px dashed var(--border); }
+
+@container visits (max-width: 980px) {
+    .vc-app .vfo-vrow--head { display: none; }
+    .vc-app .vfo-vrow {
+        grid-template-columns: 84px 1fr 1fr 18px;
+        grid-template-areas: "time place outcome chev" "time met next chev" "time notes notes chev";
+    }
+    .vc-app .vfo-vrow__time { grid-area: time; }
+    .vc-app .vfo-vrow__place { grid-area: place; }
+    .vc-app .vfo-vrow__outcome { grid-area: outcome; }
+    .vc-app .vfo-vrow__met { grid-area: met; }
+    .vc-app .vfo-vrow__next { grid-area: next; }
+    .vc-app .vfo-vrow__notes { grid-area: notes; }
+    .vc-app .vfo-vrow__chev { grid-area: chev; }
+    .vc-app .vfo-vrow__label { display: block; }
+}
+@container visits (max-width: 560px) {
+    .vc-app .vfo-vrow { grid-template-columns: 1fr 18px; grid-template-areas: "place chev" "time chev" "outcome chev" "met chev" "next chev" "notes chev"; }
+}
+
+/* One visit, opened: three columns where there is room, one in the Reports drawer. */
+.vc-app .vfo-panel { container: panel / inline-size; display: flex; flex-direction: column; gap: var(--space-3); }
+.vc-app .vfo-panel__warn { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--status-warning-bg); border: 1px solid var(--status-warning-border); color: var(--status-warning-fg); font-size: 12.5px; font-weight: var(--weight-bold); }
+.vc-app .vfo-panel__grid { display: grid; grid-template-columns: 1fr; gap: var(--space-3); }
+@container panel (min-width: 820px) { .vc-app .vfo-panel__grid { grid-template-columns: 1fr 1.2fr 1fr; } }
+.vc-app .vfo-panel__col { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--surface-raised); border: 1px solid var(--border); }
+.vc-app .vfo-panel__title { margin: 0; font-size: 12px; font-weight: var(--weight-bold); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); }
+.vc-app .vfo-panel__sub { margin: var(--space-2) 0 0; font-size: 12px; font-weight: var(--weight-bold); color: var(--text-secondary); }
+.vc-app .vfo-tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.vc-app .vfo-tl__row { display: grid; grid-template-columns: 22px 72px 1fr; gap: 6px; font-size: 13px; align-items: start; }
+.vc-app .vfo-tl__icon { text-align: center; }
+.vc-app .vfo-tl__label { color: var(--text-secondary); }
+.vc-app .vfo-tl__value { color: var(--text-primary); overflow-wrap: anywhere; min-width: 0; }
+.vc-app .vfo-linkrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.vc-app .vfo-rec { display: flex; flex-direction: column; gap: 10px; }
+.vc-app .vfo-rec__item { display: grid; grid-template-columns: 72px 1fr; gap: 8px; font-size: 13px; align-items: start; }
+.vc-app .vfo-rec__item > span, .vc-app .vfo-rec__item > p, .vc-app .vfo-rec__item > div { min-width: 0; }
+.vc-app .vfo-rec__label { color: var(--text-secondary); padding-top: 3px; }
+.vc-app .vfo-rec__sub { display: block; margin-top: 4px; font-size: 12.5px; color: var(--text-secondary); }
+.vc-app .vfo-person { display: block; color: var(--text-primary); overflow-wrap: anywhere; }
+.vc-app .vfo-person + .vfo-person { margin-top: 4px; }
+.vc-app .vfo-gaps { margin: 4px 0 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--status-warning-bg); color: var(--status-warning-fg); font-size: 12.5px; font-weight: var(--weight-semibold); }
+.vc-app .vfo-history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.vc-app .vfo-history li { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; border-left: 2px solid var(--border); font-size: 12.5px; }
+.vc-app .vfo-history__when { font-weight: var(--weight-bold); color: var(--text-primary); }
+.vc-app .vfo-history__what { color: var(--text-primary); }
+.vc-app .vfo-history__more { color: var(--text-secondary); overflow-wrap: anywhere; }
+.vc-app .vfo-office { display: grid; grid-template-columns: 1fr; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--status-info-bg); border: 1px solid var(--status-info-border); }
+@container panel (min-width: 820px) { .vc-app .vfo-office--fu { grid-template-columns: 2fr 1fr; } }
+.vc-app .vfo-panel__aside { margin-left: 6px; font-weight: var(--weight-semibold); text-transform: none; letter-spacing: 0; color: var(--text-tertiary); }
+.vc-app .vfo-office__note, .vc-app .vfo-office__fu { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.vc-app .vfo-office__text { min-height: 64px; background: var(--surface); }
+.vc-app .vfo-office__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+
+/* Open follow-ups */
+.vc-app .vfo-fus { container: fus / inline-size; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; background: var(--surface); }
+.vc-app .vfo-fu { display: grid; grid-template-columns: 170px minmax(170px, 1fr) minmax(220px, 1.6fr) 150px 200px; gap: var(--space-3); padding: 12px 14px; font-size: 13px; align-items: start; }
+.vc-app .vfo-fu + .vfo-fu { border-top: 1px solid var(--border); }
+.vc-app .vfo-fu > span { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.vc-app .vfo-fu--head { padding-top: 9px; padding-bottom: 9px; font-size: 11px; font-weight: var(--weight-bold); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); background: var(--surface-sunken); }
+.vc-app .vfo-fu__last { color: var(--text-primary); overflow-wrap: anywhere; }
+.vc-app .vfo-fu__act { gap: 8px; }
+.vc-app .vfo-fu__btns { display: flex; flex-wrap: wrap; gap: 6px; }
+@container fus (max-width: 900px) {
+    .vc-app .vfo-fu--head { display: none; }
+    .vc-app .vfo-fu { grid-template-columns: 1fr 1fr; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .vc-app .vfo-vrow:not(.vfo-vrow--head):hover:not(.is-open) { background: var(--surface-hover); }
+    .vc-app .vfo-chip:hover:not(.is-active) { background: var(--surface-hover); }
+    .vc-app .vfo-tab:hover:not(.is-active) { color: var(--text-primary); border-bottom-color: var(--border); }
+    .vc-app .vfo-seg__btn:hover:not(.is-active) { background: var(--surface-hover); }
+}
+@media (prefers-reduced-motion: reduce) { .vc-app .vfo-vrow__chev { transition: none; } }

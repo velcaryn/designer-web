@@ -29,13 +29,13 @@ const FOLLOW_UP_LOOKBACK_DAYS = 30;
  * Follow-ups a rep owes on a day: his completed visits whose outcome was
  * "Follow-up needed" and whose follow-up date is that day or earlier (or was
  * never set, from the last few days), unless the place has been planned for
- * him again since. One already in this day's plan comes back with
+ * him again since, or the office marked it done. One already in this day's plan comes back with
  * inPlan: true, so the planner can say so.
  */
 async function followUpsDue(db, tenantId, employeeId, date, dayVisits) {
     const since = addDays(date, -FOLLOW_UP_LOOKBACK_DAYS);
     const sources = await db.collection(VISITS).find(
-        { tenantId, employeeId, status: 'completed', outcome: 'follow_up', date: { $gte: since, $lt: date } },
+        { tenantId, employeeId, status: 'completed', outcome: 'follow_up', date: { $gte: since, $lt: date }, followUpClosed: null },
         { projection: { clientId: 1, date: 1, place: 1, notes: 1, nextFollowUp: 1, contacts: 1, employeeName: 1 } },
     ).sort({ date: -1 }).toArray();
     const due = sources.filter(v => v.clientId && (v.nextFollowUp ? v.nextFollowUp <= date : v.date >= addDays(date, -7)));

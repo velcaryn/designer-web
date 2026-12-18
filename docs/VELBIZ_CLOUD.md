@@ -403,6 +403,31 @@ already typed is kept.
   first check-in is measured against that pin, and Navigate opens the link
   when there is no pin.
 
+**The Field board** (`/cloud/dashboard/field`) is written to be read
+without opening anything, and to be accurate about what it does not know.
+- Stops run **as visited** (by check-in time), so each travel leg sits under
+  the stop it came from and names it; "As planned" is a switch. A leg over an
+  hour is marked as a long gap.
+- One row per stop: time in and out with minutes on site, the place, the
+  person met, the outcome as a badge (icon and words), the next step and the
+  notes. Anything the rep did not record says so in words ("Not recorded",
+  "No notes"); nothing is left blank.
+- Six figures per rep, one of them **Report detail** (visits with notes,
+  with a named person, with a card photo). Filters: each outcome, Location
+  issue (`visitFlags`) and Report incomplete (`reportGaps`).
+- A row opens to three columns (at the place, what the rep recorded, the
+  place with its last 120 days of visits, from `officeDetails.js`) and the
+  **office note**. The Reports drawer shows the same panel.
+- **Open follow-ups** tab: every "Follow-up needed" visit not yet answered
+  (`followupRules.js`): answered means visited again or marked done by the
+  office. Most urgent first; the office can set the date, mark it done, or
+  plan the visit (the planner takes `?date=&employeeId=`).
+- `PATCH /api/cloud/erp/field/visits/[id]` takes only `officeNote`,
+  `nextFollowUp` and `followUpClosed`. The office note is in `officeVisit`
+  and never in `publicVisit`: the phone does not see it.
+- Reports close a day that was never ended at now, not at midnight, so a
+  visit in progress is not counted to 11:59 pm.
+
 **Dashboard styles.** Every selector in `fieldOffice.css`, `bell.css` and
 `fieldAlerts.css` starts with `.vc-app` and then the file's own class.
 `components/ui/app-reset.css` sets buttons and links to a transparent

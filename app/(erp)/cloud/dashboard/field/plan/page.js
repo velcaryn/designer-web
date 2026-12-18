@@ -56,10 +56,20 @@ function PlanStop({ stop, index, onPurpose, onRemove }) {
     );
 }
 
+/** ?date= and ?employeeId= from a link (the board's "Plan visit"), checked; read once, on the client. */
+function fromLink(name, ok) {
+    if (typeof window === 'undefined') return '';
+    const v = new URLSearchParams(window.location.search).get(name) || '';
+    return ok(v) ? v : '';
+}
+
 export default function FieldPlanner() {
     const [reps, setReps] = useState(null);
-    const [employeeId, setEmployeeId] = useState('');
-    const [date, setDate] = useState(todayIST);
+    const [employeeId, setEmployeeId] = useState(() => fromLink('employeeId', v => /^[a-f\d]{24}$/i.test(v)));
+    const [date, setDate] = useState(() => {
+        const asked = fromLink('date', v => /^\d{4}-\d{2}-\d{2}$/.test(v));
+        return asked && asked >= todayIST() ? asked : todayIST();
+    });
     const [places, setPlaces] = useState([]);
     const [stops, setStops] = useState([]);
     const [followUps, setFollowUps] = useState([]);
@@ -82,7 +92,7 @@ export default function FieldPlanner() {
         fetch('/api/cloud/erp/field/reps').then(r => r.json()).then(d => {
             const list = d.reps || [];
             setReps(list);
-            if (list.length) setEmployeeId(e => e || list[0].employeeId);
+            if (list.length) setEmployeeId(e => (list.some(r => r.employeeId === e) ? e : list[0].employeeId));
         }).catch(() => setReps([]));
         fetch('/api/cloud/erp/field/places').then(r => r.json()).then(d => setPlaces(d.places || [])).catch(() => {});
     }, []);
