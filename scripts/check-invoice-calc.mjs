@@ -21,7 +21,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeInvoice, resolveSupply, financialYearLabel, allocateProportionally, gstinStateCode } from '../lib/cloud/invoice/calc.js';
 import { buildTaxBlock, validateTaxBlock, taxBlockOf } from '../lib/cloud/accounting/tax.js';
-import { buildWholesaleHTML } from '../lib/templateEngine/wholesale.js';
+import { buildWholesaleHTML, printInk } from '../lib/templateEngine/wholesale.js';
 import { renderDocumentHTML } from '../lib/templateEngine/index.js';
 import { unitFactor, toBaseQty, fromBaseQty, perLineUnit, perBaseUnit, describeStock, sanitizePack } from '../lib/cloud/inventory/units.js';
 import { upiPayUri, qrSvg } from '../lib/pdfUtils.js';
@@ -199,6 +199,24 @@ const paise = (n) => Math.round(n * 100);
     check(postalAddressText(null) === '' && postalAddressText({}) === '', 'no address prints nothing, not " ,  - "');
     const twoLine = buildWholesaleHTML({ ...doc, sellerInfo: { ...doc.sellerInfo, address: addr } });
     check(twoLine.includes('Kuruguthurai Road<br/>Opp. Arunagiri Theatre'), 'the wholesale layout breaks the address where it is stored');
+
+    // Black-and-white printing. Every brand colour used as ink reaches 7:1
+    // against white (a yellow or sky-blue brand would otherwise print as
+    // pale grey); a colour already that dark is left exactly as chosen; and
+    // no band is a solid fill of brand colour with white lettering, which a
+    // mono laser prints as a heavy slab and can fill in at small sizes.
+    const lin = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const contrast = (hex) => { const [r, g, b] = [1, 3, 5].map(i => lin(parseInt(hex.slice(i, i + 2), 16))); return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05); };
+    for (const c of ['#F2B705', '#38BDF8', '#22C55E', '#FFFFFF', '#FF7A00', '#E11D48', '#A78BFA', '#4A1088', '#000000']) {
+        check(contrast(printInk(c)) >= 7, `printInk(${c}) prints below 7:1 against white`);
+    }
+    check(printInk('#4a1088') === '#4a1088', 'printInk changed a brand colour that was already dark enough');
+    const yellow = buildWholesaleHTML({ ...doc, brandColor: '#F2B705' });
+    check(!/background:\s*var\(--accent\)/.test(yellow), 'a wholesale band is a solid fill of the brand colour');
+    check(!/color:\s*#fff\b/i.test(yellow.split('<body>')[0]), 'the wholesale layout prints white lettering');
+    const voided = buildWholesaleHTML({ ...doc, status: 'cancelled' });
+    check(voided.includes('<i class="void">CANCELLED</i>') && voided.includes('<div class="stamp">CANCELLED</div>'), 'a cancelled invoice does not say CANCELLED in its title and stamp');
+    check(!/\.stamp\s*\{[^}]*z-index:\s*-/.test(voided), 'the CANCELLED stamp sits behind the page and does not show');
     // The server stores the same two lines. sellerInfoOf once built its own
     // one-line address and dropped line 2, so every server-made invoice lost
     // the landmark while the form preview showed it.
@@ -284,4 +302,4 @@ if (failures.length) {
     for (const f of failures.slice(0, 40)) console.error(`  - ${f}`);
     process.exit(1);
 }
-console.log('check:invoice - clean (supplier bill reproduced, 3000 random invoices reconcile to the paisa, ledger block, FY and place of supply, wholesale layout, invoice writers guarded)');
+console.log('check:invoice - clean (supplier bill reproduced, 3000 random invoices reconcile to the paisa, ledger block, FY and place of supply, wholesale layout, black-and-white print, invoice writers guarded)');
