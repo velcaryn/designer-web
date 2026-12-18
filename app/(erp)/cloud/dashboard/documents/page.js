@@ -268,7 +268,7 @@ export default function CloudDocumentsPage() {
                                                         <button onClick={() => handleShare(doc)} style={{ ...btnSmall, background: 'var(--status-success-bg)', color: 'var(--status-success-fg)' }}><MessageSquare size={14} aria-hidden="true" /> Share</button>
                                                     </>
                                                 )}
-                                                {doc.docType === 'Invoice' && doc.status !== 'draft' && (
+                                                {(doc.docType === 'Invoice' || doc.docType === 'Quote') && doc.status !== 'draft' && (
                                                     <>
                                                         <select
                                                             aria-label={`Paper for ${doc.docNumber}`}

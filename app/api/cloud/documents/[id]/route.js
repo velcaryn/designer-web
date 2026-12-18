@@ -85,7 +85,13 @@ export async function PUT(req, context) {
          * figures. Corrections go through cancel or a credit / debit note.
          */
         const isInvoice = existing.docType === 'Invoice';
-        if (isInvoice && existing.status !== 'draft') {
+        // Changing only the paper (from the Documents list, or the form's
+        // paper switch) never reprices or renumbers: on a quote too it takes
+        // the same narrow path as an issued invoice.
+        const PAPER_KEYS = ['paperSize', 'printLayout'];
+        const bodyKeys = Object.keys(body || {});
+        const paperOnly = bodyKeys.length > 0 && bodyKeys.every(k => PAPER_KEYS.includes(k));
+        if ((isInvoice && existing.status !== 'draft') || paperOnly) {
             const touchesMoney = MONEY_KEYS.some(k => body[k] !== undefined && JSON.stringify(body[k]) !== JSON.stringify(existing[k]));
             const statusChange = body.status !== undefined && body.status !== existing.status;
             if (touchesMoney || statusChange) {

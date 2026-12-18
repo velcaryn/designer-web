@@ -614,7 +614,7 @@ export default function CloudDocFormV2() {
 
             {/* Document Settings & References Card */}
             <Card title="Document Settings & References">
-                {docType === 'Invoice' && (
+                {(docType === 'Invoice' || docType === 'Quote') && (
                     <div style={{ marginBottom: '20px' }}>
                         <span id="cdf-paper-label" style={labelStyle}>Paper</span>
                         <div role="group" aria-labelledby="cdf-paper-label" style={{ display: 'inline-flex', flexWrap: 'wrap', border: '1px solid var(--border)', borderRadius: '10px', overflow: 'hidden' }}>
@@ -643,7 +643,7 @@ export default function CloudDocFormV2() {
                         )}
                         {paperSize === 'A5L' && lineItems.length > PAPER_SIZES.A5L.fits && (
                             <p role="status" style={{ fontSize: '12px', color: 'var(--status-warning-fg)', margin: '6px 0 0' }}>
-                                This bill has {lineItems.length} lines; on A5 it runs to a second page. A4 keeps up to {PAPER_SIZES.A4.fits} on one.
+                                This {docType === 'Quote' ? 'quotation' : 'bill'} has {lineItems.length} lines; on A5 it runs to a second page. A4 keeps up to {PAPER_SIZES.A4.fits} on one.
                             </p>
                         )}
                         {lockedDoc && <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '6px 0 0' }}>Paper can still be changed on an issued invoice; it is saved as you pick it.</p>}
