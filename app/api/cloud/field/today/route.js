@@ -2,14 +2,14 @@ import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
 import { safeCloudError } from '@/lib/cloudAuth';
 import { getFieldUser } from '@/lib/cloud/field/auth';
-import { istDayKey, isDayKey } from '@/lib/cloud/field/geo';
+import { istDayKey, isDayKey, isApproxPin } from '@/lib/cloud/field/geo';
 import { daySummary } from '@/lib/cloud/field/metrics';
 import { loadDay, publicVisit } from '@/lib/cloud/field/server';
 import { notificationScope } from '@/lib/cloud/notify';
 
 export const dynamic = 'force-dynamic';
 
-const pinOf = (p) => (p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)) ? { lat: Number(p.lat), lng: Number(p.lng) } : null);
+const pinOf = (p) => (p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)) ? { lat: Number(p.lat), lng: Number(p.lng), ...(isApproxPin(p) ? { approx: true } : {}) } : null);
 
 /**
  * Where each place is now, for the Map screen. A visit keeps a snapshot of

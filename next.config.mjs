@@ -196,6 +196,14 @@ const FIELD_HEADERS = [
     { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(self), interest-cohort=()' },
 ];
 
+/*
+ * The partners' phone app (/cloud/mobile): installed to a home screen, so
+ * the manifest is allowed, and it draws the rep's day on a map, so the tiles
+ * are. It reads nobody's location: geolocation and the camera stay off, as
+ * the site-wide Permissions-Policy has them.
+ */
+const MOBILE_CSP = withTiles(FIELD_CSP);
+
 const SECURITY_HEADERS = [
     /* Clickjacking. `frame-ancestors 'none'` in the CSP above supersedes
        this for modern browsers; this is what covers the older ones. */
@@ -270,6 +278,8 @@ const nextConfig = {
             { source: '/cloud/dashboard/:path*', headers: [{ key: 'Content-Security-Policy', value: DASHBOARD_CSP }] },
             { source: '/cloud/field', headers: FIELD_HEADERS },
             { source: '/cloud/field/:path*', headers: FIELD_HEADERS },
+            { source: '/cloud/mobile', headers: [{ key: 'Content-Security-Policy', value: MOBILE_CSP }] },
+            { source: '/cloud/mobile/:path*', headers: [{ key: 'Content-Security-Policy', value: MOBILE_CSP }] },
             /* The demo sites are sixteen fictional businesses. They must
                never be indexed: a fake bakery ranking for a real query is
                thin content at best, and at worst someone finds it without

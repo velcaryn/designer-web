@@ -16,6 +16,9 @@
  * me:         { lat, lng, accuracy } | null
  * selectedId: the stop to bring forward. onSelect(id): a pin was tapped.
  * handle:     a ref that receives { showAll(), showMe() } for the buttons.
+ * meLabel:    what the blue dot is called (VelBiz Mobile shows the rep's last
+ *             check-in or check-out there, not the viewer's position).
+ * trail:      [[lat, lng], ...] drawn as a dashed line, in order, or nothing.
  */
 import { useEffect, useImperativeHandle, useRef } from 'react';
 import 'leaflet/dist/leaflet.css';
@@ -44,18 +47,19 @@ function pinIcon(L, stop, selected) {
     });
 }
 
-export default function FieldMap({ stops, me, selectedId, onSelect, handle }) {
+export default function FieldMap({ stops, me, selectedId, onSelect, handle, meLabel = 'You are here', trail = null }) {
     const box = useRef(null);
     const map = useRef(null);
     const lib = useRef(null);
     const pins = useRef(new Map());
     const meLayer = useRef(null);
+    const trailLayer = useRef(null);
     const touched = useRef(false); // the rep has panned or zoomed himself
     const meFitted = useRef(false);
     const selectRef = useRef(onSelect);
-    const latest = useRef({ stops, me, selectedId });
+    const latest = useRef({ stops, me, selectedId, meLabel, trail });
     useEffect(() => { selectRef.current = onSelect; }, [onSelect]);
-    useEffect(() => { latest.current = { stops, me, selectedId }; }, [stops, me, selectedId]);
+    useEffect(() => { latest.current = { stops, me, selectedId, meLabel, trail }; }, [stops, me, selectedId, meLabel, trail]);
 
     function boundsFor(L, withMe) {
         const pts = latest.current.stops.filter(s => s.pin).map(s => [s.pin.lat, s.pin.lng]);
@@ -101,6 +105,7 @@ export default function FieldMap({ stops, me, selectedId, onSelect, handle }) {
             }).addTo(m);
             m.on('dragstart', () => { touched.current = true; });
             map.current = m;
+            drawTrail();
             drawStops();
             drawMe();
             showAll();
@@ -110,6 +115,7 @@ export default function FieldMap({ stops, me, selectedId, onSelect, handle }) {
             if (map.current) { map.current.remove(); map.current = null; }
             markers.clear();
             meLayer.current = null;
+            trailLayer.current = null;
         };
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -144,19 +150,31 @@ export default function FieldMap({ stops, me, selectedId, onSelect, handle }) {
             const ring = L.circle([pos.lat, pos.lng], { radius: Math.min(pos.accuracy || 30, 1000), color: blue, weight: 1, opacity: 0.5, fillColor: blue, fillOpacity: 0.12, interactive: false });
             const dot = L.marker([pos.lat, pos.lng], {
                 icon: L.divIcon({ className: 'vbf-pin-icon', html: '<span class="vbf-me" aria-hidden="true"></span>', iconSize: [22, 22], iconAnchor: [11, 11] }),
-                title: 'You are here', alt: 'You are here', keyboard: false, interactive: false, zIndexOffset: 2000,
+                title: latest.current.meLabel, alt: latest.current.meLabel, keyboard: false, interactive: false, zIndexOffset: 2000,
             });
             meLayer.current = L.layerGroup([ring, dot]).addTo(m);
             meLayer.current.ring = ring; meLayer.current.dot = dot;
         } else {
             meLayer.current.ring.setLatLng([pos.lat, pos.lng]).setRadius(Math.min(pos.accuracy || 30, 1000));
             meLayer.current.dot.setLatLng([pos.lat, pos.lng]);
+            meLayer.current.dot.options.title = latest.current.meLabel;
         }
         // The first fix widens the view to take the rep in, unless he has
         // already moved the map himself.
         if (!meFitted.current && !touched.current) { meFitted.current = true; showAll(); }
     }
 
+    function drawTrail() {
+        const L = lib.current; const m = map.current;
+        if (!L || !m) return;
+        trailLayer.current?.remove();
+        trailLayer.current = null;
+        const pts = (latest.current.trail || []).filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+        if (pts.length < 2) return;
+        trailLayer.current = L.polyline(pts, { color: token('--accent', '#482683'), weight: 3, opacity: 0.7, dashArray: '6 8', interactive: false }).addTo(m);
+    }
+
+    useEffect(() => { drawTrail(); }, [trail]);
     useEffect(() => { drawStops(); }, [stops]);  
     useEffect(() => { drawMe(); }, [me]); // eslint-disable-line react-hooks/exhaustive-deps
 

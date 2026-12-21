@@ -33,7 +33,8 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { haversineM, offsiteCheck, canPinFrom, sanitizeFix, istDayKey, istTime, isDayKey, addDays, dayKeysBetween, monthKeys, directionsLink, GEOFENCE_M, locationWarnings, fixesOfVisits, JUMP_KMH } from '../lib/cloud/field/geo.js';
+import { haversineM, offsiteCheck, canPinFrom, sanitizeFix, istDayKey, istTime, isDayKey, addDays, dayKeysBetween, monthKeys, directionsLink, GEOFENCE_M, locationWarnings, fixesOfVisits, JUMP_KMH, APPROX_PIN_SOURCE, APPROX_FENCE_M, isApproxPin } from '../lib/cloud/field/geo.js';
+import { judgeFix } from '../lib/cloud/field/checkIn.js';
 import { describeDevice, sanitizeDeviceId } from '../lib/cloud/field/device.js';
 import { eventTime, minutesBetween, travelLeg, previousEvent, daySummary, fieldReport, fullDayStreak, openDayClose } from '../lib/cloud/field/metrics.js';
 import { dueState, openFollowUpsFrom } from '../lib/cloud/field/followupRules.js';
@@ -81,6 +82,26 @@ function splitSelectors(list) {
     check(offsiteCheck({ ...north(900), accuracy: 5000 }, pin).offsite, 'geofence: a vague fix excuses any distance (the credit must be capped)');
     check(near(offsiteCheck({ ...north(2000), accuracy: 10 }, pin).distanceM, 2000, 2), 'geofence: distance reported wrongly');
     check(offsiteCheck({ ...north(5000), accuracy: 10 }, null).offsite === false, 'geofence: a place with no pin cannot be off site');
+
+    // A pin read off a public map (OpenStreetMap, MapmyIndia) is held loosely:
+    // a 1 km fence, the first good check-in within it replaces it, Directions
+    // go by name and address, and landing on it or leaving far from it says
+    // nothing. A pin someone stood at, or a pasted Maps link, keeps 300 m.
+    const approx = { ...pin, source: APPROX_PIN_SOURCE };
+    check(APPROX_FENCE_M === 1000 && isApproxPin(approx) && isApproxPin({ ...pin, approx: true }) && !isApproxPin({ ...pin, source: 'maps_link' }) && !isApproxPin(null), 'public-map pin: not recognised, or a real pin taken for one');
+    check(!offsiteCheck({ ...north(600), accuracy: 20 }, approx).offsite && offsiteCheck({ ...north(1600), accuracy: 20 }, approx).offsite, 'public-map pin: the fence is not 1 km');
+    check(offsiteCheck({ ...north(600), accuracy: 20 }, approx, GEOFENCE_M).offsite, 'public-map pin: an explicit 300 m fence (the Map\'s "You\'re at") is ignored');
+    const judge = (fix, p) => judgeFix({ fix, pin: p, day: null, visits: [], visit: { _id: 'v1', place: { name: 'X' } }, at: new Date('2026-12-22T05:00:00Z') });
+    check(judge({ ...north(250), accuracy: 20 }, approx).canPin, 'public-map pin: a good check-in nearby does not replace it');
+    check(!judge({ ...north(1600), accuracy: 20 }, approx).canPin, 'public-map pin: a check-in 1.6 km away replaces it');
+    check(!judge({ ...north(250), accuracy: 400 }, approx).canPin, 'public-map pin: a vague fix replaces it');
+    check(!judge({ ...north(100), accuracy: 20 }, { ...pin, source: 'first_check_in' }).canPin, 'pinning: a pin someone stood at is replaced by a later check-in');
+    check(judge({ ...north(100), accuracy: 20 }, null).canPin, 'pinning: a place with no pin is not pinned by a good first check-in');
+    check(!locationWarnings({ kind: 'check_in', at: new Date(), fix: { ...pin, accuracy: 10 }, pin: approx }).some(w => w.code === 'on_pin'), 'public-map pin: landing on it is reported as a location set by hand');
+    check(directionsLink({ name: 'CSI Hospital', address: 'Samathanapuram Rd, Palayamkottai', geo: approx }).includes('destination=CSI%20Hospital'), 'public-map pin: Directions go to the guessed coordinates, not the place by name');
+    check(directionsLink({ name: 'X', geo: { ...pin, source: 'first_check_in' } }).endsWith(`destination=${pin.lat},${pin.lng}`), 'directions: a pin someone stood at is not used');
+    const pinWrite = read('lib/cloud/field/checkIn.js');
+    check(/'geo\.source': APPROX_PIN_SOURCE/.test(pinWrite), 'checkIn.js: pinPlace no longer lets a check-in replace a public-map pin');
     check(canPinFrom({ lat: 1, lng: 1, accuracy: 40 }) && !canPinFrom({ lat: 1, lng: 1, accuracy: 400 }), 'pinning: accuracy threshold wrong');
     check(sanitizeFix({ lat: 0, lng: 0, accuracy: 5 }) === null, 'a 0,0 fix (no fix) is accepted');
     check(sanitizeFix({ lat: 95, lng: 10 }) === null, 'an impossible latitude is accepted');
@@ -470,6 +491,37 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     const loc = read('components/field/location.js');
     check(/export function watchFix/.test(loc) && /clearWatch/.test(loc), 'location.js: watchFix must return a stop that clears the watch');
     check(/return \(\) => \{ gone = true; stopWatch\.current\?\.\(\)/.test(read('app/(erp)/cloud/field/map/page.js')), 'Map screen: the position watch must stop when the screen closes');
+}
+
+// ── 5d. VelBiz Mobile reads, and only reads ────────────────────────────────
+{
+    // The partners' phone app shows the field team, sales and stock. Every
+    // change is made in the dashboard. Its only writes are signing in and out.
+    const files = [];
+    const walk = (dir) => {
+        for (const n of readdirSync(join(root, dir))) {
+            const p = `${dir}/${n}`;
+            if (statSync(join(root, p)).isDirectory()) walk(p);
+            else if (p.endsWith('.js')) files.push(p);
+        }
+    };
+    walk('components/mobile');
+    walk('app/(erp)/cloud/mobile');
+    check(files.length >= 8, 'VelBiz Mobile: its files are not where this check looks');
+    for (const f of files) {
+        const src = read(f);
+        const writes = (src.match(/method\s*:\s*'(POST|PUT|PATCH|DELETE)'/g) || []).length;
+        const allowed = f === 'components/mobile/MobileShell.js' ? 2 : 0; // POST and DELETE /api/cloud/auth
+        check(writes <= allowed, `${f}: VelBiz Mobile writes something; it is read-only, changes are made in the dashboard`);
+        if (f === 'components/mobile/MobileShell.js') {
+            const calls = src.match(/fetch\('([^']+)'/g) || [];
+            check(calls.every(c => c.includes('/api/cloud/auth')), 'MobileShell.js: a write to something other than sign-in');
+        }
+    }
+    const cfg = read('next.config.mjs');
+    check(/source: '\/cloud\/mobile\/:path\*', headers: \[\{ key: 'Content-Security-Policy', value: MOBILE_CSP \}\]/.test(cfg) && /const MOBILE_CSP = withTiles\(FIELD_CSP\)/.test(cfg), 'next.config.mjs: /cloud/mobile lost its manifest and map tiles');
+    const mf = read('app/(erp)/cloud/mobile/manifest.webmanifest/route.js');
+    check(/start_url: '\/cloud\/mobile'/.test(mf) && /scope: '\/cloud\/mobile'/.test(mf) && /display: 'standalone'/.test(mf), 'VelBiz Mobile manifest: start, scope or standalone display is wrong');
 }
 
 // ── 6. Google Maps links ────────────────────────────────────────────────────

@@ -192,6 +192,14 @@ number, so it lines up with GSTR-2B. The GST summary counts input tax from
 received orders only, in the month of the bill; output tax comes from each
 invoice's stored rate slabs, so bill discounts and freight are included.
 
+**The rupee sign in PDFs.** The serverless Chromium that renders PDFs on
+Netlify has no font with U+20B9, so a ₹ came out blank there while the same
+PDF looked right on a Mac. The wholesale template carries the glyph itself:
+`lib/templateEngine/rupeeFont.js` is Inter (SIL OFL) cut to that one
+character, about 2 KB, as a data URI with `unicode-range: U+20B9`, first in
+the body and `.mono` font stacks. Any new template that prints ₹ needs the
+same two lines.
+
 ## Velcaryn Connect posts its books here
 
 A hospital on Velcaryn Connect can keep its books in VelBiz Cloud. Connect
@@ -286,6 +294,33 @@ position is never sent: `check:field` fails if either map file sends
 anything. Tile images are allowed in the CSP of the whole field app and the
 whole dashboard, not per page, because a CSP belongs to the document and both
 apps change pages without reloading.
+
+**Pins read off a public map.** A place loaded from public listings
+(OpenStreetMap, MapmyIndia) before anyone has stood there carries
+`geo.source: 'public_map'`. Such listings are usually right to a few tens of
+metres and sometimes a street out, so the pin is held loosely
+(`isApproxPin` in `lib/cloud/field/geo.js`): its check-in fence is 1 km, not
+300 m; Directions go by the place's name and address, so Google Maps finds
+its own listing; landing on it or checking out far from it raises no
+location warning; and the rep's first check-in within the fence on a good fix
+replaces it (`pinPlace`), keeping the old one as `geoPublicMap`. The Map's
+"You're at" still needs 300 m. Both apps tell the reader such a pin may be a
+little off.
+
+**VelBiz Mobile.** `/cloud/mobile` is the owners' phone app: the field team
+live (where each rep is now and since when, the next stop, every stop of the
+day with who was met, numbers, notes, outcome, photos, quotes and invoices),
+the day on a map (the rep's last check-in or check-out as a blue dot, a dashed
+line through the places in the order reached), quotes and invoices with what
+is owed, stock and prices with batches, and the hospital book. It installs to
+a home screen (its own manifest; an iPhone is shown Safari's three steps,
+Android gets Chrome's install) and has its own sign-in screen, so the
+installed app never leaves its window. Any owner or admin login works; a
+field login is sent to `/cloud/field`. It only reads, from the same routes
+the dashboard uses; `check:field` fails if any of its files writes anything
+but sign-in and sign-out. Live and Map share one board load in
+`MobileShell`, refreshed every 30 seconds while the app is on screen. It
+reads nobody's location.
 
 **Data.**
 

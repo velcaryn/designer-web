@@ -18,7 +18,7 @@ import { api } from '@/components/field/api';
 import { cachedDay, saveDay } from '@/components/field/cache';
 import { watchFix, locationPermission, describeAccuracy } from '@/components/field/location';
 import FieldMap from '@/components/field/FieldMap';
-import { directionsLink, haversineM, offsiteCheck } from '@/lib/cloud/field/geo';
+import { directionsLink, haversineM, offsiteCheck, GEOFENCE_M } from '@/lib/cloud/field/geo';
 import { dayLabel, shortAddress, formatDistance, placeTypeOf, outcomeLabel, timeIST } from '@/components/field/fmt';
 
 const PENDING = new Set(['planned', 'in_progress']);
@@ -127,7 +127,7 @@ function FieldMapScreen() {
     // allowing for the GPS's accuracy): offered for check-in straight away.
     // Not on a rough fix: a 400 m circle would put him "at" the wrong place.
     const here = fix && fix.accuracy <= HERE_MAX_ACCURACY_M
-        ? ordered.find(s => s.status === 'planned' && s.pin && !offsiteCheck(fix, s.pin).offsite) || null
+        ? ordered.find(s => s.status === 'planned' && s.pin && !offsiteCheck(fix, s.pin, GEOFENCE_M).offsite) || null
         : null;
     const selected = withDistance.find(s => s._id === selectedId) || null;
 
@@ -212,6 +212,9 @@ function FieldMapScreen() {
                     </div>
                     {selected.place.address && selected.status === 'planned' && <p className="vbf-stop__addr">📍 {shortAddress(selected.place.address)}</p>}
                     {selected.purpose && selected.status === 'planned' && <p className="vbf-stop__purpose">📝 {selected.purpose}</p>}
+                    {selected.pin?.approx && selected.status === 'planned' && (
+                        <p className="vbf-muted">Pin taken from a public map, so it may be a little off. Navigate finds the place by its name, and your check-in sets the exact spot.</p>
+                    )}
                     {selected.status === 'completed' && <p className="vbf-muted">{outcomeLabel(selected.outcome) || 'Done'} · {timeIST(selected.checkIn?.at)} to {timeIST(selected.checkOut?.at)}</p>}
                     <StopActions s={selected} today={today} />
                 </section>
