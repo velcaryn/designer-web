@@ -273,6 +273,20 @@ Home screen" (manifest at `/cloud/field/manifest.webmanifest`, icons in
 `public/field/`). Location is read only on a tap: Start day, Check in, Check
 out and End day. There is no background tracking.
 
+**The Map.** `/cloud/field/map`, opened from Today (a Map button, and a Map
+link on each pinned stop), is not a tab. It draws the day's stops as numbered
+pins (the Today numbers) on OpenStreetMap tiles through Leaflet, at each
+customer's current pin (`mapPin` from `/api/cloud/field/today`, since a
+visit's place snapshot can predate the pin). While the screen is open it
+follows the phone (`watchFix`) to draw "You are here", sort the stops nearest
+first, and offer "Check in here" when the rep is inside a stop's check-in
+circle on a fix of 150 m or better. The watch starts by itself only when the
+phone already allows location, stops when the screen closes, and the
+position is never sent: `check:field` fails if either map file sends
+anything. Tile images are allowed in the CSP of the whole field app and the
+whole dashboard, not per page, because a CSP belongs to the document and both
+apps change pages without reloading.
+
 **Data.**
 
 | Collection | One per | Holds |

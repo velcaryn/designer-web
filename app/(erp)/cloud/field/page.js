@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'react-hot-toast';
-import { Bell, Navigation, Phone, Plus } from 'lucide-react';
+import { Bell, Map as MapIcon, Navigation, Phone, Plus } from 'lucide-react';
 import { useField } from '@/components/field/FieldShell';
 import { api } from '@/components/field/api';
 import { getFix } from '@/components/field/location';
@@ -168,7 +168,10 @@ export default function FieldToday() {
 
             <div className="vbf-section-head">
                 <h2 className="vbf-section-title">Today&apos;s visits</h2>
-                <button type="button" className="vbf-btn vbf-btn--sm" onClick={() => setSheet('add')}><Plus size={16} aria-hidden="true" /> Visit</button>
+                <div className="vbf-section-head__actions">
+                    {total > 0 && <Link href="/cloud/field/map" className="vbf-btn vbf-btn--sm"><MapIcon size={16} aria-hidden="true" /> Map</Link>}
+                    <button type="button" className="vbf-btn vbf-btn--sm" onClick={() => setSheet('add')}><Plus size={16} aria-hidden="true" /> Visit</button>
+                </div>
             </div>
 
             {total === 0 ? (
@@ -206,6 +209,11 @@ export default function FieldToday() {
                                             <a className="vbf-nav-link" href={nav} target="_blank" rel="noopener noreferrer">
                                                 <Navigation size={14} aria-hidden="true" /> Navigate
                                             </a>
+                                        )}
+                                        {(v.mapPin || v.place?.pin) && (v.status === 'planned' || v.status === 'in_progress') && (
+                                            <Link className="vbf-nav-link" href={`/cloud/field/map?stop=${v._id}`} aria-label={`${v.place?.name} on the map`}>
+                                                <MapIcon size={14} aria-hidden="true" /> Map
+                                            </Link>
                                         )}
                                     </div>
                                 </div>

@@ -513,3 +513,86 @@
 /* Share: the PDF first, the link second (ShareButtons.js). */
 .vbf-share { display: flex; flex-direction: column; gap: var(--space-2); width: 100%; }
 .vbf-share--row { flex-direction: row; flex-wrap: wrap; width: auto; }
+
+/* ── Map (/cloud/field/map) ───────────────────────────────────────────── */
+.vbf-maphead { display: flex; flex-direction: column; gap: var(--space-2); }
+.vbf-maphead__title .vbf-section-title { margin-top: 0; }
+.vbf-back {
+    display: inline-flex; align-items: center; gap: 2px; align-self: flex-start;
+    min-height: 44px; padding: 0 12px 0 6px; margin-left: -6px; border-radius: var(--radius-full);
+    color: var(--accent); font-weight: var(--weight-semibold); text-decoration: none; touch-action: manipulation;
+}
+.vbf-mapwrap { position: relative; border-radius: var(--radius-lg); overflow: hidden; border: 1px solid var(--border); background: var(--surface-sunken); }
+.vbf-map { height: min(60dvh, 560px); min-height: 320px; width: 100%; }
+.vbf-map .leaflet-control-zoom { border: 0; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); border-radius: var(--radius-md); overflow: hidden; }
+.vbf-map .leaflet-control-zoom a { width: 44px; height: 44px; line-height: 44px; font-size: 22px; color: var(--text-primary); }
+.vbf-map .leaflet-control-attribution { font-size: 10px; }
+.vbf-mapbtns { position: absolute; top: 10px; right: 10px; z-index: 1000; display: flex; flex-direction: column; gap: 8px; }
+.vbf-mapbtn {
+    width: 44px; height: 44px; border-radius: var(--radius-md); border: 0; display: inline-flex; align-items: center; justify-content: center;
+    background: var(--surface); color: var(--text-primary); box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); cursor: pointer; touch-action: manipulation;
+}
+.vbf-mapbtn.is-active { color: var(--status-info-fg); }
+.vbf-mapbtn:active { transform: scale(0.96); }
+.vbf-maplegend {
+    position: absolute; left: 10px; bottom: 22px; z-index: 1000; display: flex; flex-wrap: wrap; gap: 4px 10px; max-width: calc(100% - 20px);
+    padding: 5px 10px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--surface) 92%, transparent);
+    font-size: 11.5px; font-weight: var(--weight-semibold); color: var(--text-secondary); pointer-events: none;
+}
+.vbf-maplegend span { display: inline-flex; align-items: center; gap: 4px; }
+.vbf-dot { display: inline-block; width: 10px; height: 10px; border-radius: var(--radius-full); border: 1.5px solid var(--surface); box-shadow: 0 0 0 1px var(--border-strong); }
+
+/* The numbered pins: the same numbers as the list on Today. */
+.vbf-pin-icon { background: none; border: 0; }
+.vbf-pin {
+    display: flex; align-items: center; justify-content: center; width: 40px; height: 40px;
+    border-radius: var(--radius-full); border: 3px solid var(--surface); box-shadow: 0 2px 6px rgb(0 0 0 / 0.35);
+    font-size: 16px; font-weight: var(--weight-bold); line-height: 1; font-family: inherit;
+    transition: transform var(--dur-fast) var(--ease-out);
+}
+.vbf-pin--planned, .vbf-dot--planned { background: var(--primary-color); color: var(--text-on-accent); }
+.vbf-pin--in_progress, .vbf-dot--in_progress { background: var(--vbf-good); color: var(--text-on-accent); }
+.vbf-pin--completed, .vbf-dot--completed { background: var(--status-neutral-bg); color: var(--vbf-good); }
+.vbf-pin--skipped { background: var(--status-neutral-bg); color: var(--status-neutral-fg); }
+.vbf-pin--completed, .vbf-pin--skipped { width: 30px; height: 30px; margin: 5px; font-size: 14px; border-width: 2px; }
+.vbf-pin.is-selected { transform: scale(1.22); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent), 0 2px 8px rgb(0 0 0 / 0.4); }
+.vbf-pin--inline { flex: none; width: 34px; height: 34px; margin: 0; font-size: 14px; border-width: 2px; box-shadow: none; }
+.vbf-dot--me { background: var(--status-info-fg); }
+.vbf-me {
+    display: block; width: 22px; height: 22px; border-radius: var(--radius-full);
+    background: var(--status-info-fg); border: 3px solid var(--surface); box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-info-fg) 45%, transparent);
+    animation: vbf-me-pulse 2s ease-out infinite;
+}
+@keyframes vbf-me-pulse { to { box-shadow: 0 0 0 14px transparent; } }
+@media (prefers-reduced-motion: reduce) { .vbf-me { animation: none; } .vbf-pin { transition: none; } }
+
+.vbf-locate { display: flex; flex-direction: column; gap: var(--space-3); }
+.vbf-here { display: flex; flex-direction: column; gap: var(--space-2); border-color: var(--status-success-border); background: var(--vbf-good-bg); }
+.vbf-here__title { font-weight: var(--weight-bold); font-size: 16px; color: var(--vbf-good); }
+.vbf-mapcard { display: flex; flex-direction: column; gap: var(--space-2); scroll-margin-bottom: calc(var(--vbf-tabs-h) + 16px); }
+.vbf-mapcard__head { display: flex; align-items: flex-start; gap: var(--space-3); }
+.vbf-mapcard__name { flex: 1; min-width: 0; }
+.vbf-mapcard__name h2 { font-size: 17px; font-weight: var(--weight-bold); line-height: 1.3; overflow-wrap: anywhere; }
+.vbf-mapcard__facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.vbf-icon-btn--plain { width: 44px; height: 44px; border-color: transparent; background: transparent; margin: -6px -6px 0 0; }
+
+.vbf-nearlist { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.vbf-near {
+    width: 100%; display: flex; align-items: center; gap: var(--space-3); min-height: 56px; padding: 10px 12px;
+    border: 1.5px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--text-primary);
+    text-align: left; font: inherit; cursor: pointer; touch-action: manipulation;
+}
+.vbf-near.is-active { border-color: var(--accent); background: var(--accent-subtle); }
+.vbf-near:active { transform: scale(0.99); }
+.vbf-near__body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.vbf-near__name { font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
+.vbf-near__meta { font-size: 12.5px; color: var(--text-secondary); }
+.vbf-near__dist { flex: none; font-weight: var(--weight-bold); font-size: 14px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.vbf-near__done { margin-top: var(--space-3); }
+.vbf-map__privacy { margin-top: var(--space-2); font-size: 12px; }
+@media (hover: hover) and (pointer: fine) {
+    .vbf-near:hover:not(.is-active) { border-color: var(--border-strong); }
+    .vbf-mapbtn:hover:not(.is-active) { background: var(--surface-hover); }
+    .vbf-back:hover { background: var(--accent-subtle); }
+}
+.vbf-section-head__actions { display: flex; gap: var(--space-2); flex: none; }

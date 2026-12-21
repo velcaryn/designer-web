@@ -108,7 +108,8 @@ export default function FieldShell({ children }) {
         );
     }
 
-    const active = (t) => (t.exact ? pathname === t.href : pathname.startsWith(t.href));
+    // The Map opens from Today and belongs to it.
+    const active = (t) => (t.exact ? pathname === t.href || (t.href === '/cloud/field' && pathname.startsWith('/cloud/field/map')) : pathname.startsWith(t.href));
 
     return (
         <FieldContext.Provider value={{ me: state.me, refreshKey, refresh, pending, signOut }}>
@@ -146,6 +147,7 @@ export default function FieldShell({ children }) {
                                 <strong>Check out</strong> and <strong>End my day</strong>. It is never tracked in between, and nothing is recorded
                                 when the app is closed.
                             </p>
+                            <p className="vbf-sheet__text">The Map can show where you are while you have it open. That stays on your phone and is never sent.</p>
                             <p className="vbf-sheet__text">It is used to confirm your visits and work out travel time and distance for {state.me?.business?.name || 'your company'}.</p>
                             <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--block" onClick={() => { window.localStorage.setItem(NOTICE_KEY, '1'); setNotice(false); }}>
                                 Got it

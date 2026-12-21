@@ -176,14 +176,23 @@ const ERP_PATHS = [
 const FIELD_CSP = ERP_CSP.replace("manifest-src 'none'", "manifest-src 'self'");
 
 /*
- * The hospital and clinic book shows its places on an OpenStreetMap map
- * (components/cloud-app/field/PlaceMap.js, Leaflet). Its tiles are images
- * from tile.openstreetmap.org, allowed on those two pages and nowhere else.
- * Nothing is sent to OpenStreetMap but the tile coordinates being viewed.
+ * Maps. The hospital book (components/cloud-app/field/PlaceMap.js) and the
+ * rep's Map screen (components/field/FieldMap.js) draw OpenStreetMap tiles
+ * with Leaflet: images from tile.openstreetmap.org, nothing else. Nothing is
+ * sent to OpenStreetMap but the tile coordinates being viewed; the rep's own
+ * position is drawn on the phone and never leaves it.
+ *
+ * Allowed on the whole dashboard and the whole field app, not on the map
+ * pages alone: a CSP belongs to the document, and both apps move between
+ * pages without reloading, so a map page reached from the sidebar keeps the
+ * policy of whatever page was loaded first. A per-page entry only worked when
+ * the map page itself was opened by URL.
  */
-const PLACES_CSP = ERP_CSP.replace("img-src 'self' data: blob:", "img-src 'self' data: blob: https://tile.openstreetmap.org");
+const TILES = 'https://tile.openstreetmap.org';
+const withTiles = (csp) => csp.replace("img-src 'self' data: blob:", `img-src 'self' data: blob: ${TILES}`);
+const DASHBOARD_CSP = withTiles(ERP_CSP);
 const FIELD_HEADERS = [
-    { key: 'Content-Security-Policy', value: FIELD_CSP },
+    { key: 'Content-Security-Policy', value: withTiles(FIELD_CSP) },
     { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(self), interest-cohort=()' },
 ];
 
@@ -257,9 +266,8 @@ const nextConfig = {
             })),
             /* After the ERP entries, so the field app's CSP and
                Permissions-Policy replace both of theirs. */
-            /* After the ERP entries, so the map tiles are allowed here only. */
-            { source: '/cloud/dashboard/field/places', headers: [{ key: 'Content-Security-Policy', value: PLACES_CSP }] },
-            { source: '/cloud/dashboard/field/places/:path*', headers: [{ key: 'Content-Security-Policy', value: PLACES_CSP }] },
+            /* After the ERP entries, so the dashboard's map tiles replace its CSP. */
+            { source: '/cloud/dashboard/:path*', headers: [{ key: 'Content-Security-Policy', value: DASHBOARD_CSP }] },
             { source: '/cloud/field', headers: FIELD_HEADERS },
             { source: '/cloud/field/:path*', headers: FIELD_HEADERS },
             /* The demo sites are sixteen fictional businesses. They must

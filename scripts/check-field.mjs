@@ -449,6 +449,27 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     check(field > -1, 'next.config.mjs: /cloud/field/:path* has no field headers');
     check(siteWide === -1 || field > siteWide, 'next.config.mjs: the field headers must come after the site-wide ones, or the site-wide geolocation=() wins');
     check(cfg.indexOf("source: '/cloud/field', headers: FIELD_HEADERS") > -1, 'next.config.mjs: /cloud/field itself has no field headers');
+
+    // 5b. Map tiles. A CSP belongs to the document and both apps move between
+    // pages without reloading, so the tile host must be allowed app-wide: a
+    // per-page entry only works when the map page is opened by its URL, and
+    // the sidebar's link to it got a blank map.
+    check(/value: withTiles\(FIELD_CSP\)/.test(cfg), 'next.config.mjs: the field app CSP no longer allows the OpenStreetMap tiles, so the rep\'s Map is blank');
+    check(/source: '\/cloud\/dashboard\/:path\*', headers: \[\{ key: 'Content-Security-Policy', value: DASHBOARD_CSP \}\]/.test(cfg), 'next.config.mjs: the dashboard CSP no longer allows the map tiles app-wide');
+    check(!/source: '\/cloud\/dashboard\/field\/places/.test(cfg), 'next.config.mjs: a per-page map CSP is back; it fails on client-side navigation');
+}
+
+// ── 5c. The Map screen keeps the rep's position on the phone ───────────────
+{
+    // "You are here" is watched while the Map is open, and the location
+    // notice promises it is never sent. Neither file may send anything.
+    for (const f of ['components/field/FieldMap.js', 'app/(erp)/cloud/field/map/page.js']) {
+        const src = read(f);
+        check(!/sendOrQueue|method\s*:|navigator\.sendBeacon|fetch\s*\(/.test(src), `${f}: sends something; the Map screen's position must stay on the phone`);
+    }
+    const loc = read('components/field/location.js');
+    check(/export function watchFix/.test(loc) && /clearWatch/.test(loc), 'location.js: watchFix must return a stop that clears the watch');
+    check(/return \(\) => \{ gone = true; stopWatch\.current\?\.\(\)/.test(read('app/(erp)/cloud/field/map/page.js')), 'Map screen: the position watch must stop when the screen closes');
 }
 
 // ── 6. Google Maps links ────────────────────────────────────────────────────
