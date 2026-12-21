@@ -15,11 +15,11 @@ import { getNavIcon, DEFAULT_ICON_PACK } from '@/lib/iconPacks';
 const CloudUserContext = createContext(null);
 export function useCloudUser() { return useContext(CloudUserContext); }
 
-// One flat list, grouped by where each feature sits in how a sale actually
-// flows through the business: catalog it -> sell it (CRM/Clients/Orders) ->
-// fulfil it (Purchasing/Inventory) -> account for it (Finance) -> staff behind
-// it (People) -> paperwork (Records). No collapsible nesting - everything is
-// visible at a glance.
+// One flat list. Records (quotes and invoices) comes first, under the
+// dashboard, because it is the page used most; the rest follows how a sale
+// flows: catalog it -> sell it (CRM/Clients/Orders) -> fulfil it
+// (Purchasing/Inventory) -> account for it (Finance) -> staff behind it
+// (People). No collapsible nesting - everything is visible at a glance.
 const NAV_GROUPS = [
     {
         label: null, // Dashboard sits above any section label
@@ -27,6 +27,13 @@ const NAV_GROUPS = [
             { href: '/cloud/dashboard', label: 'Dashboard', exact: true },
             { href: '/cloud/dashboard/calendar', label: 'Calendar', perm: 'calendar' },
             { href: '/cloud/dashboard/analytics', label: 'Analytics', perm: 'analytics' },
+        ],
+    },
+    {
+        label: 'Records',
+        items: [
+            { href: '/cloud/dashboard/documents', label: 'Documents', perm: 'documents' },
+            { href: '/cloud/dashboard/templates', label: 'Templates', perm: 'templates' },
         ],
     },
     {
@@ -90,6 +97,7 @@ const NAV_GROUPS = [
         label: 'Field Sales',
         items: [
             { href: '/cloud/dashboard/field', label: 'Field Board', perm: 'field', exact: true },
+            { href: '/cloud/dashboard/field/places', label: 'Hospitals & Clinics', perm: 'field' },
             { href: '/cloud/dashboard/field/plan', label: 'Visit Planner', perm: 'field' },
             { href: '/cloud/dashboard/field/reports', label: 'Field Reports', perm: 'field' },
         ],
@@ -98,13 +106,6 @@ const NAV_GROUPS = [
         label: 'People',
         items: [
             { href: '/cloud/dashboard/erp/hr/employees', label: 'HR', perm: 'hr' },
-        ],
-    },
-    {
-        label: 'Records',
-        items: [
-            { href: '/cloud/dashboard/documents', label: 'Documents', perm: 'documents' },
-            { href: '/cloud/dashboard/templates', label: 'Templates', perm: 'templates' },
         ],
     },
 ];

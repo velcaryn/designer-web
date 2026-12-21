@@ -5,7 +5,7 @@ import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
 import { permissionDenied, approvalBlocked } from '@/lib/permissions';
 import { computeInvoiceStatus, computeNoteAdjustments } from '@/lib/erpHelpers';
 import { resolveInvoiceSettings } from '@/lib/cloud/invoice/settings';
-import { composeFields, prepareMoney, completeIssue, numberFor, cancelInvoice, sellerInfoOf, sellerSnapshot } from '@/lib/cloud/invoice/issue';
+import { composeFields, prepareMoney, completeIssue, numberFor, cancelInvoice, alterInvoice, sellerInfoOf, sellerSnapshot, REVISIONS } from '@/lib/cloud/invoice/issue';
 import { awaitsApproval, approveIssued, refreshPendingCopy } from '@/lib/cloud/field/approval';
 import { VISITS } from '@/lib/cloud/field/server';
 
@@ -40,6 +40,12 @@ export async function GET(req, context) {
             out.paidAmount = effectivePaid;
             out.balanceDue = (doc.grandTotal || 0) - effectivePaid;
             out.computedStatus = computeInvoiceStatus(doc, effectivePaid);
+        }
+        // Earlier versions of an altered invoice: when, by whom, and the
+        // total each one carried.
+        if (doc.revision) {
+            const revs = await db.collection(REVISIONS).find({ tenantId: user.tenantId, documentId: String(doc._id) }, { projection: { version: 1, replacedAt: 1, replacedBy: 1, 'snapshot.grandTotal': 1, 'snapshot.issuedAt': 1 } }).sort({ version: 1 }).toArray();
+            out.revisions = revs.map(r => ({ version: r.version, replacedAt: r.replacedAt, replacedBy: r.replacedBy, grandTotal: r.snapshot?.grandTotal ?? null }));
         }
 
         return NextResponse.json({ document: out });
@@ -85,6 +91,15 @@ export async function PUT(req, context) {
          * figures. Corrections go through cancel or a credit / debit note.
          */
         const isInvoice = existing.docType === 'Invoice';
+
+        // Altering an issued invoice in place: the owner pressed "Save
+        // changes" on it and confirmed. lib/cloud/invoice/issue.js
+        if (body.alter === true && isInvoice && existing.status !== 'draft') {
+            const r = await alterInvoice(db, { tenant, settings, user, existing, body });
+            if (r.error) return NextResponse.json({ error: r.error }, { status: r.status || 400 });
+            return NextResponse.json({ success: true, docNumber: existing.docNumber, secretKey: existing.secretKey, ...r });
+        }
+
         // Changing only the paper (from the Documents list, or the form's
         // paper switch) never reprices or renumbers: on a quote too it takes
         // the same narrow path as an issued invoice.

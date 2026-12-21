@@ -182,7 +182,13 @@ export default function CloudDocumentsPage() {
                                 return (
                                     <tr key={doc._id || i} style={{ borderBottom: '1px solid var(--border)' }}>
                                         <td data-label="Document" style={tdStyle}>
-                                            <strong style={{ color: 'var(--secondary-color)' }}>{doc.docNumber || 'Draft'}</strong>
+                                            {doc.docType === 'Invoice' || doc.docType === 'Quote' ? (
+                                                <Link href={`/cloud/dashboard/documents/new?edit=${doc._id}`} title={`Open ${doc.docNumber || 'this draft'} in the editor`} style={{ color: 'var(--accent)', fontWeight: 700, textDecoration: 'underline', textDecorationThickness: '1.5px', textUnderlineOffset: '3px' }}>
+                                                    {doc.docNumber || 'Draft'}
+                                                </Link>
+                                            ) : (
+                                                <strong style={{ color: 'var(--secondary-color)' }}>{doc.docNumber || 'Draft'}</strong>
+                                            )}
                                             {doc.approval?.status === 'pending' && doc.status === 'draft' && (
                                                 <div style={{ marginTop: 4 }}>
                                                     <span style={{ display: 'inline-block', whiteSpace: 'nowrap', padding: '2px 8px', borderRadius: '10px', fontSize: '10.5px', fontWeight: 700, background: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)', border: '1px solid var(--status-warning-border)' }}>
@@ -279,6 +285,11 @@ export default function CloudDocumentsPage() {
                                                             {Object.entries(PAPER_SIZES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
                                                         </select>
                                                         <a href={`/api/cloud/documents/${doc._id}/pdf`} target="_blank" rel="noreferrer" style={btnSmall}><FileDown size={14} aria-hidden="true" /> PDF</a>
+                                                        {doc.docType === 'Invoice' && (
+                                                            <Link href={`/cloud/dashboard/documents/new?edit=${doc._id}`} style={{ ...btnSmall, background: 'var(--accent-subtle)', color: 'var(--accent)' }}>
+                                                                <Pencil size={14} aria-hidden="true" /> Open
+                                                            </Link>
+                                                        )}
                                                     </>
                                                 )}
                                                 {doc.docType !== 'CreditNote' && doc.docType !== 'DebitNote' && !(doc.docType === 'Invoice' && doc.status !== 'draft') && (

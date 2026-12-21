@@ -7,6 +7,7 @@ import { SkeletonPage } from '@/components/ui/skeleton';
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { normalizeBatchNo } from '@/lib/cloud/inventory/batches';
 import { unitFactor, perLineUnit, packOf } from '@/lib/cloud/inventory/units';
+import PurchaseOrderDetails from '@/components/cloud-app/purchases/PurchaseOrderDetails';
 
 const STATUS_COLORS = {
     draft: { bg: '#f0f0f0', text: '#6b7280', label: 'Draft' },
@@ -19,6 +20,7 @@ const STATUS_COLORS = {
 
 export default function PurchasesPage() {
     const user = useCloudUser();
+    const [viewing, setViewing] = useState(null);
     const [orders, setOrders] = useState([]);
     const [vendors, setVendors] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -299,6 +301,7 @@ export default function PurchasesPage() {
                             <tr>
                                 <th>PO Number</th>
                                 <th>Vendor</th>
+                                <th>Supplier bill</th>
                                 <th>Status</th>
                                 <th>Items</th>
                                 <th style={{ textAlign: 'right' }}>Total</th>
@@ -312,9 +315,17 @@ export default function PurchasesPage() {
                                 return (
                                     <tr key={order._id}>
                                         <td data-label="PO Number">
-                                            <span style={{ fontWeight: 700, color: 'var(--secondary-color)', fontSize: 13 }}>{order.poNumber}</span>
+                                            <button type="button" onClick={() => setViewing(order)} title={`See ${order.poNumber} in full`}
+                                                style={{ fontWeight: 700, color: 'var(--accent)', fontSize: 13, background: 'none', border: 'none', padding: '10px 0', cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 3, fontFamily: 'inherit' }}>
+                                                {order.poNumber}
+                                            </button>
                                         </td>
                                         <td data-label="Vendor">{order.vendorName}</td>
+                                        <td data-label="Supplier bill">
+                                            {order.supplierBill?.number
+                                                ? <>{order.supplierBill.number}{order.supplierBill.date ? <span style={{ color: 'var(--text-muted)' }}> · {new Date(order.supplierBill.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })}</span> : null}</>
+                                                : <span style={{ color: 'var(--text-muted)' }}>{order.status === 'confirmed' || order.status === 'draft' ? 'Awaiting goods' : '-'}</span>}
+                                        </td>
                                         <td data-label="Status">
                                             <span className="erp-status-badge" style={{ background: sc.bg, color: sc.text }}>
                                                 {sc.label}
@@ -357,6 +368,10 @@ export default function PurchasesPage() {
                     </table>
                 )}
             </div>
+
+            {viewing && (
+                <PurchaseOrderDetails order={viewing} status={STATUS_COLORS[viewing.status] || STATUS_COLORS.draft} onClose={() => setViewing(null)} />
+            )}
 
             {/* PO Form Modal */}
             {showForm && (

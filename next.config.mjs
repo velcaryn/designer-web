@@ -174,6 +174,14 @@ const ERP_PATHS = [
  * window.location, never router.push.
  */
 const FIELD_CSP = ERP_CSP.replace("manifest-src 'none'", "manifest-src 'self'");
+
+/*
+ * The hospital and clinic book shows its places on an OpenStreetMap map
+ * (components/cloud-app/field/PlaceMap.js, Leaflet). Its tiles are images
+ * from tile.openstreetmap.org, allowed on those two pages and nowhere else.
+ * Nothing is sent to OpenStreetMap but the tile coordinates being viewed.
+ */
+const PLACES_CSP = ERP_CSP.replace("img-src 'self' data: blob:", "img-src 'self' data: blob: https://tile.openstreetmap.org");
 const FIELD_HEADERS = [
     { key: 'Content-Security-Policy', value: FIELD_CSP },
     { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(self), interest-cohort=()' },
@@ -249,6 +257,9 @@ const nextConfig = {
             })),
             /* After the ERP entries, so the field app's CSP and
                Permissions-Policy replace both of theirs. */
+            /* After the ERP entries, so the map tiles are allowed here only. */
+            { source: '/cloud/dashboard/field/places', headers: [{ key: 'Content-Security-Policy', value: PLACES_CSP }] },
+            { source: '/cloud/dashboard/field/places/:path*', headers: [{ key: 'Content-Security-Policy', value: PLACES_CSP }] },
             { source: '/cloud/field', headers: FIELD_HEADERS },
             { source: '/cloud/field/:path*', headers: FIELD_HEADERS },
             /* The demo sites are sixteen fictional businesses. They must

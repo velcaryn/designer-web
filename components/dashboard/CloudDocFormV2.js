@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'react-hot-toast';
 import { useCloudUser } from '@/app/(erp)/cloud/dashboard/layout';
@@ -180,7 +180,13 @@ export default function CloudDocFormV2() {
     // call; an opened draft from the settings. Without the second half a draft
     // could never be issued: the number was required but its box is read-only.
     const numberOnIssue = assignedOnIssue || (!!editId && docType === 'Invoice' && invCfg?.numbering === 'fy');
-    const [paperSaving, setPaperSaving] = useState(false);
+    // Unsaved-changes tracking: a fingerprint of everything editable, taken
+    // once the document and the settings have loaded, compared on every render.
+    const [docReady, setDocReady] = useState(!editId && !convertId);
+    const [settingsReady, setSettingsReady] = useState(false);
+    const [baseline, setBaseline] = useState(null);
+    const [confirm, setConfirm] = useState(null); // { kind: 'leave' | 'alter', href? }
+    const leavingRef = useRef(false);
 
     useEffect(() => {
         Promise.all([
@@ -223,7 +229,7 @@ export default function CloudDocFormV2() {
             // Quotes worth linking an invoice to - sent ones only (a draft quote hasn't
             // been agreed to yet, so there's nothing to bill against).
             setSentQuotes((docsData.documents || []).filter(d => d.docType === 'Quote' && d.status === 'sent'));
-        }).catch(() => {});
+        }).catch(() => {}).finally(() => setSettingsReady(true));
     }, []);
 
     // Fetch next-number sequential number for new documents
@@ -304,6 +310,7 @@ export default function CloudDocFormV2() {
                             });
                         }
                     }
+                    setDocReady(true);
                 }).catch(() => toast.error('Failed to load document details.'));
         }
     }, [editId, convertId]);
@@ -528,30 +535,113 @@ export default function CloudDocFormV2() {
         };
     }
 
-    // Paper is a print option: on a draft it is saved with the invoice, on an
-    // issued one (whose amounts are locked) it is saved straight away.
-    async function choosePaper(size, layout) {
+    // Paper is a print option, saved with everything else. Trying a paper to
+    // preview it changes nothing until Save; the Documents list still has a
+    // one-step paper switch for an issued invoice.
+    function choosePaper(size, layout) {
         const nextLayout = size === 'A5L' ? 'wholesale' : (layout || printLayout);
         setPaperSize(size);
         setPrintLayout(nextLayout);
-        if (!lockedDoc || !editId) return;
-        setPaperSaving(true);
+    }
+
+    /*
+     * UNSAVED CHANGES. `fingerprint` covers what a person can edit; `printOnly`
+     * the part an issued invoice may change without touching its books (the
+     * server's LOCKED_EDITABLE). Leaving with changes asks first; leaving
+     * without any never does.
+     */
+    function fingerprint() {
+        return JSON.stringify({
+            docType, docNumber: editId ? docNumber : '', customer, shippingAddress, orderReferences,
+            lines: lineItems.map(({ id, ...l }) => l), currency, validity, discountType, discountRate,
+            freightAmount, placeOfSupply, isInterState, billType, notes, termsText, hideDocumentDetails,
+            templateId, columns, paperSize, printLayout, warehouseId,
+        });
+    }
+    function moneyPrint() {
+        const f = JSON.parse(fingerprint());
+        for (const k of ['orderReferences', 'notes', 'termsText', 'hideDocumentDetails', 'templateId', 'columns', 'paperSize', 'printLayout']) delete f[k];
+        return JSON.stringify(f);
+    }
+    const ready = docReady && settingsReady;
+    const currentPrint = fingerprint();
+    const currentMoney = moneyPrint();
+    useEffect(() => {
+        if (ready && baseline === null) setBaseline({ all: currentPrint, money: currentMoney });
+    }, [ready, baseline, currentPrint, currentMoney]);
+    const dirty = baseline !== null && currentPrint !== baseline.all;
+    const dirtyRef = useRef(false);
+    useEffect(() => { dirtyRef.current = dirty && !isSaving; }, [dirty, isSaving]);
+
+    // Closing the tab or reloading with changes: the browser's own prompt.
+    useEffect(() => {
+        const onBefore = (e) => { if (dirtyRef.current && !leavingRef.current) { e.preventDefault(); e.returnValue = ''; } };
+        // A sidebar or any other in-app link: our own prompt.
+        const onClick = (e) => {
+            if (!dirtyRef.current || leavingRef.current || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+            const a = e.target.closest?.('a[href]');
+            if (!a || a.target === '_blank' || a.hasAttribute('download')) return;
+            const url = new URL(a.href, location.href);
+            if (url.origin !== location.origin || (url.pathname === location.pathname && url.search === location.search)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setConfirm({ kind: 'leave', href: url.pathname + url.search });
+        };
+        window.addEventListener('beforeunload', onBefore);
+        document.addEventListener('click', onClick, true);
+        return () => { window.removeEventListener('beforeunload', onBefore); document.removeEventListener('click', onClick, true); };
+    }, []);
+
+    function leave(href = '/cloud/dashboard/documents') {
+        if (dirty) { setConfirm({ kind: 'leave', href }); return; }
+        leavingRef.current = true;
+        router.push(href);
+    }
+    function leaveNow(href) {
+        leavingRef.current = true;
+        setConfirm(null);
+        router.push(href);
+    }
+
+    // Saving changes to an issued invoice. Print-only changes take the narrow
+    // path that never touches the books; anything else alters the invoice,
+    // after the person has seen what that does.
+    const PRINT_KEYS = ['dueDate', 'notes', 'termsText', 'orderReferences', 'paperSize', 'printLayout', 'columns', 'templateId', 'hideDocumentDetails'];
+    const alteringBooks = !!lockedDoc && baseline !== null && currentMoney !== baseline.money;
+    async function saveIssued(confirmed = false) {
+        if (!lockedDoc || !dirty) return;
+        if (alteringBooks && !confirmed) { setConfirm({ kind: 'alter' }); return; }
+        if (!customer.name.trim()) { toast.error('Please enter customer name.'); return; }
+        if (lineItems.some(i => !i.product.trim())) { toast.error('Please specify a product name for all rows.'); return; }
+        setConfirm(null);
+        setIsSaving(true);
         try {
-            const r = await fetch(`/api/cloud/documents/${editId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paperSize: size, printLayout: nextLayout }) });
-            if (!r.ok) throw new Error();
-            toast.success(`${lockedDoc.docNumber} will print on ${PAPER_SIZES[size].label}.`);
-        } catch {
-            toast.error('Could not change the paper. Please try again.');
-        } finally {
-            setPaperSaving(false);
-        }
+            const payload = buildPayload();
+            const body = alteringBooks
+                ? { ...payload, docNumber: lockedDoc.docNumber, alter: true }
+                : Object.fromEntries(PRINT_KEYS.filter(k => payload[k] !== undefined).map(k => [k, payload[k]]));
+            const res = await fetch(`/api/cloud/documents/${editId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            const data = await res.json();
+            if (!res.ok) { toast.error(data.error || 'Save failed.'); return; }
+            if (alteringBooks) {
+                const was = Number(data.previousTotal ?? lockedDoc.grandTotal ?? 0).toFixed(2);
+                const now = Number(data.grandTotal ?? grandTotal).toFixed(2);
+                toast.success(`${lockedDoc.docNumber} altered${was !== now ? `: ${currency} ${was} to ${currency} ${now}` : ''}. Stock and books updated.`, { duration: 7000 });
+            } else {
+                toast.success(`${lockedDoc.docNumber} saved.`);
+            }
+            (data.warnings || []).forEach(w => toast.error(w, { duration: 8000 }));
+            leavingRef.current = true;
+            router.push('/cloud/dashboard/documents');
+        } catch { toast.error('Network error.'); }
+        finally { setIsSaving(false); }
     }
 
     async function handleSave(status) {
         if (!customer.name.trim()) { toast.error('Please enter customer name.'); return; }
         if (lineItems.some(i => !i.product.trim())) { toast.error('Please specify a product name for all rows.'); return; }
         if (!numberOnIssue && !docNumber.trim()) { toast.error('Please enter document number.'); return; }
-        if (lockedDoc) { toast.error('This invoice has been issued. Cancel it or issue a credit note to change it.'); return; }
+        if (lockedDoc) { saveIssued(); return; }
         if (status === 'sent' && docType === 'Invoice' && stockLinked && !warehouseId) { toast.error('Choose the warehouse this invoice is issued from.'); return; }
 
         setIsSaving(true);
@@ -576,10 +666,25 @@ export default function CloudDocFormV2() {
                 toast.success(`${docType} draft saved.`);
             }
             (data.warnings || []).forEach(w => toast.error(w, { duration: 8000 }));
+            leavingRef.current = true;
             router.push('/cloud/dashboard/documents');
         } catch { toast.error('Network error.'); }
         finally { setIsSaving(false); }
     }
+
+    const cancelledDoc = lockedDoc?.status === 'cancelled';
+    const paidSoFar = Number(lockedDoc?.paidAmount) || 0;
+    const issuedButtons = (
+        <>
+            <button onClick={() => setPreviewOpen(true)} style={btnStyle('#4f46e5')}>👁 Preview PDF</button>
+            {!cancelledDoc && (
+                <button onClick={() => saveIssued()} disabled={isSaving || !dirty} title={dirty ? '' : 'Nothing has changed yet'} style={{ ...btnStyle('#16a34a'), opacity: dirty ? 1 : 0.55, cursor: dirty ? 'pointer' : 'not-allowed' }}>
+                    {isSaving ? <SavingLabel label="Saving…" /> : '💾 Save changes'}
+                </button>
+            )}
+            <button onClick={() => leave()} disabled={isSaving} style={btnStyle('#6b7280')}>✕ Close</button>
+        </>
+    );
 
     return (
         <div style={{ maxWidth: '1100px', margin: '0 auto' }}>
@@ -593,22 +698,39 @@ export default function CloudDocFormV2() {
                         Build and preview the document specifications before saving.
                     </p>
                 </div>
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                    <button onClick={() => setPreviewOpen(true)} style={btnStyle('#4f46e5')}>👁 Preview PDF</button>
-                    <button onClick={() => handleSave('draft')} disabled={isSaving} style={btnStyle('#f59e0b')}>
-                        {isSaving ? <SavingLabel label="Saving…" /> : '💾 Save Draft'}
-                    </button>
-                    <button onClick={() => handleSave('sent')} disabled={isSaving} style={btnStyle('#16a34a')}>
-                        {isSaving ? <SavingLabel label="Saving…" /> : '✅ Save & Mark Sent'}
-                    </button>
-                    <button onClick={() => router.push('/cloud/dashboard/documents')} disabled={isSaving} style={btnStyle('#6b7280')}>✕ Cancel</button>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {dirty && <span role="status" style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--status-warning-fg)', background: 'var(--status-warning-bg)', padding: '6px 10px', borderRadius: '8px' }}>Unsaved changes</span>}
+                    {lockedDoc ? issuedButtons : (
+                        <>
+                            <button onClick={() => setPreviewOpen(true)} style={btnStyle('#4f46e5')}>👁 Preview PDF</button>
+                            <button onClick={() => handleSave('draft')} disabled={isSaving} style={btnStyle('#f59e0b')}>
+                                {isSaving ? <SavingLabel label="Saving…" /> : '💾 Save Draft'}
+                            </button>
+                            <button onClick={() => handleSave('sent')} disabled={isSaving} style={btnStyle('#16a34a')}>
+                                {isSaving ? <SavingLabel label="Saving…" /> : '✅ Save & Mark Sent'}
+                            </button>
+                            <button onClick={() => leave()} disabled={isSaving} style={btnStyle('#6b7280')}>✕ Cancel</button>
+                        </>
+                    )}
                 </div>
             </div>
 
             {lockedDoc && (
-                <div role="status" style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 16px', marginBottom: 20, fontSize: 13.5, lineHeight: 1.5 }}>
-                    <strong>{lockedDoc.docNumber} has been issued{lockedDoc.status === 'cancelled' ? ' and cancelled' : ''}.</strong>{' '}
-                    Its amounts are in the books and its goods have left stock, so it cannot be edited. To change it, cancel it from the Documents list and raise a new one, or issue a credit or debit note against it.
+                <div role="status" style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning-fg)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 16px', marginBottom: 20, fontSize: 13.5, lineHeight: 1.55 }}>
+                    {cancelledDoc ? (
+                        <><strong>{lockedDoc.docNumber} was cancelled.</strong> You can look at it and preview its PDF; it cannot be changed.</>
+                    ) : (
+                        <>
+                            <strong>{lockedDoc.docNumber} is issued{paidSoFar > 0 ? `, ${currency} ${paidSoFar.toFixed(2)} received against it` : ''}.</strong>{' '}
+                            Change anything and preview the PDF as you like: nothing is saved until you press <b>Save changes</b>, and closing without saving leaves it exactly as it is.
+                            {' '}Changes to notes, terms, paper or layout save straight away. Changes to the customer, items, rates or totals alter the invoice: same number, its stock and its sales voucher are put right, and the version it replaces is kept.
+                            {(lockedDoc.revisions || []).length > 0 && (
+                                <span style={{ display: 'block', marginTop: 6 }}>
+                                    Altered before: {lockedDoc.revisions.map(r => `version ${r.version} (${currency} ${Number(r.grandTotal || 0).toFixed(2)}) replaced ${new Date(r.replacedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}${r.replacedBy ? ` by ${r.replacedBy}` : ''}`).join('; ')}.
+                                </span>
+                            )}
+                        </>
+                    )}
                 </div>
             )}
 
@@ -622,7 +744,7 @@ export default function CloudDocFormV2() {
                                 const on = paperSize === key;
                                 return (
                                     <button
-                                        key={key} type="button" aria-pressed={on} disabled={paperSaving}
+                                        key={key} type="button" aria-pressed={on}
                                         onClick={() => choosePaper(key)}
                                         style={{ minHeight: '44px', padding: '8px 18px', border: 'none', borderLeft: key === 'A4' ? 'none' : '1px solid var(--border)', background: on ? 'var(--accent)' : 'var(--surface)', color: on ? 'var(--text-on-accent)' : 'var(--text-main)', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left' }}
                                     >
@@ -646,7 +768,7 @@ export default function CloudDocFormV2() {
                                 This {docType === 'Quote' ? 'quotation' : 'bill'} has {lineItems.length} lines; on A5 it runs to a second page. A4 keeps up to {PAPER_SIZES.A4.fits} on one.
                             </p>
                         )}
-                        {lockedDoc && <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '6px 0 0' }}>Paper can still be changed on an issued invoice; it is saved as you pick it.</p>}
+                        {lockedDoc && !cancelledDoc && <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '6px 0 0' }}>Pick a paper and press Preview PDF to see it; Save changes keeps it.</p>}
                     </div>
                 )}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '20px' }}>
@@ -1131,13 +1253,57 @@ export default function CloudDocFormV2() {
 
             {/* Bottom action buttons */}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '4px', paddingBottom: '48px', flexWrap: 'wrap' }}>
-                <button onClick={() => setPreviewOpen(true)} style={btnStyle('#4f46e5')}>👁 Preview PDF</button>
-                <button onClick={() => handleSave('draft')} disabled={isSaving} style={btnStyle('#f59e0b')}>{isSaving ? <SavingLabel label="Saving…" /> : '💾 Save Draft'}</button>
-                <button onClick={() => handleSave('sent')} disabled={isSaving} style={btnStyle('#16a34a')}>{isSaving ? <SavingLabel label="Saving…" /> : '✅ Save & Mark Sent'}</button>
+                {lockedDoc ? issuedButtons : (
+                    <>
+                        <button onClick={() => setPreviewOpen(true)} style={btnStyle('#4f46e5')}>👁 Preview PDF</button>
+                        <button onClick={() => handleSave('draft')} disabled={isSaving} style={btnStyle('#f59e0b')}>{isSaving ? <SavingLabel label="Saving…" /> : '💾 Save Draft'}</button>
+                        <button onClick={() => handleSave('sent')} disabled={isSaving} style={btnStyle('#16a34a')}>{isSaving ? <SavingLabel label="Saving…" /> : '✅ Save & Mark Sent'}</button>
+                    </>
+                )}
             </div>
             
             {previewOpen && (
                  <CloudDocPDFPreview document={buildPayload()} onClose={() => setPreviewOpen(false)} />
+            )}
+            {confirm && (
+                <div role="dialog" aria-modal="true" aria-labelledby="cdf-confirm-title" onClick={e => { if (e.target === e.currentTarget && !isSaving) setConfirm(null); }}
+                    style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.45)', display: 'grid', placeItems: 'center', zIndex: 1000, padding: '16px' }}>
+                    <div style={{ background: 'var(--surface)', color: 'var(--text-main)', borderRadius: '14px', border: '1px solid var(--border)', maxWidth: '520px', width: '100%', padding: '22px 22px 18px', boxShadow: '0 20px 50px rgba(0,0,0,0.25)' }}>
+                        {confirm.kind === 'leave' ? (
+                            <>
+                                <h2 id="cdf-confirm-title" style={{ fontSize: '17px', margin: '0 0 8px' }}>Leave without saving?</h2>
+                                <p style={{ fontSize: '14px', lineHeight: 1.55, margin: 0, color: 'var(--text-muted)' }}>
+                                    You have changed {lockedDoc ? lockedDoc.docNumber : (docNumber || 'this document')}. If you leave now, those changes are thrown away{lockedDoc ? ' and the invoice stays exactly as it was' : ''}.
+                                </p>
+                                <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '18px', flexWrap: 'wrap' }}>
+                                    <button autoFocus onClick={() => setConfirm(null)} style={btnStyle('#4f46e5')}>Keep editing</button>
+                                    <button onClick={() => leaveNow(confirm.href || '/cloud/dashboard/documents')} style={btnStyle('#6b7280')}>Leave without saving</button>
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                <h2 id="cdf-confirm-title" style={{ fontSize: '17px', margin: '0 0 8px' }}>Alter {lockedDoc?.docNumber}?</h2>
+                                <div style={{ fontSize: '14px', lineHeight: 1.55, color: 'var(--text-main)' }}>
+                                    <p style={{ margin: '0 0 8px' }}>
+                                        Net amount <b>{currency} {Number(lockedDoc?.grandTotal || 0).toFixed(2)}</b> becomes <b>{currency} {grandTotal.toFixed(2)}</b>.
+                                        {paidSoFar > 0 && <> {currency} {paidSoFar.toFixed(2)} is already received, so {grandTotal - paidSoFar > 0.004 ? <>{currency} {(grandTotal - paidSoFar).toFixed(2)} will be due</> : grandTotal - paidSoFar < -0.004 ? <>the customer will have paid {currency} {(paidSoFar - grandTotal).toFixed(2)} more than the invoice</> : <>it stays fully paid</>}.</>}
+                                    </p>
+                                    <ul style={{ margin: '0 0 8px', paddingLeft: '18px', color: 'var(--text-muted)' }}>
+                                        <li>The invoice keeps its number and date.</li>
+                                        <li>Its goods go back into stock and are issued again as now listed.</li>
+                                        <li>Its sales voucher is reversed and a new one is posted.</li>
+                                        <li>The current version is kept, and shown here as altered.</li>
+                                    </ul>
+                                    <p style={{ margin: 0, fontSize: '13px', color: 'var(--status-warning-fg)' }}>If this invoice is already in a GST return you have filed, correct it with a credit or debit note instead.</p>
+                                </div>
+                                <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '18px', flexWrap: 'wrap' }}>
+                                    <button autoFocus onClick={() => setConfirm(null)} disabled={isSaving} style={btnStyle('#6b7280')}>Go back</button>
+                                    <button onClick={() => saveIssued(true)} disabled={isSaving} style={btnStyle('#16a34a')}>{isSaving ? <SavingLabel label="Saving…" /> : `Alter ${lockedDoc?.docNumber}`}</button>
+                                </div>
+                            </>
+                        )}
+                    </div>
+                </div>
             )}
             <style>{`@keyframes cdf-spin { to { transform: rotate(360deg); } } .cdf-line-items-wrap input[type=number] { -moz-appearance: textfield; appearance: textfield; padding-left: 6px; padding-right: 6px; } .cdf-line-items-wrap input[type=number]::-webkit-inner-spin-button, .cdf-line-items-wrap input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; } .cdf-line-items-wrap select { padding-left: 6px; padding-right: 4px; }`}</style>
         </div>
