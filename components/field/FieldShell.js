@@ -9,7 +9,7 @@ import { createContext, useCallback, useContext, useEffect, useState, useSyncExt
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Toaster, toast } from 'react-hot-toast';
-import { House, ReceiptText, UserRound } from 'lucide-react';
+import { History, House, ReceiptText, UserRound } from 'lucide-react';
 import { api } from './api';
 import { flushQueue, queueServerSnapshot, queueSnapshot, subscribeQueue } from './queue';
 import { isLocalhost } from './location';
@@ -23,6 +23,7 @@ export function useField() { return useContext(FieldContext); }
 const TABS = [
     { href: '/cloud/field', label: 'Today', icon: House, exact: true },
     { href: '/cloud/field/sell', label: 'Sell', icon: ReceiptText },
+    { href: '/cloud/field/history', label: 'History', icon: History },
     { href: '/cloud/field/me', label: 'Me', icon: UserRound },
 ];
 

@@ -295,6 +295,28 @@ anything. Tile images are allowed in the CSP of the whole field app and the
 whole dashboard, not per page, because a CSP belongs to the document and both
 apps change pages without reloading.
 
+**History, and correcting a finished visit.** The rep's History tab
+(`/cloud/field/history`, `GET /api/cloud/field/history`) lists his own finished
+visits, newest first, by date or one line per hospital, and a search matches
+every word against the hospital, the area, the notes and the people met
+(`lib/cloud/field/historyRules.js`; what is typed is escaped, never a pattern).
+A planned visit shows his earlier notes for that place before he goes in
+(`earlier` on the visit GET), and Today shows each stop's last visit. A
+finished visit stays editable on any day: edits are held on the screen and
+saved with one "Save changes" button (a visit still being recorded saves as it
+goes), the PATCH stamps `editedAt`, and a finished visit never loses its
+outcome. Only the rep's own visits are ever returned, scoped by the employee id
+in his session.
+
+**The price list in Sell.** The December 2026 price list is loaded into the item
+master (`tenant_products`) by `priceListKey`: brand in `manufacturer`, plus
+`section`, `types`, `listName`, `listOrder`, rate ex-GST per piece in
+`defaultUnitPrice`, MRP, and the box as `unitsPerPack`. Items with no stock can
+be quoted; the office issues invoices as before. The rep's Price list
+(`/cloud/field/sell/prices`) and the quote builder search every word across name,
+brand, types and section, show what is in stock first, and give each brand's
+count as a chip. Supplier costs are never loaded or sent (`check:field`).
+
 **Pins read off a public map.** A place loaded from public listings
 (OpenStreetMap, MapmyIndia) before anyone has stood there carries
 `geo.source: 'public_map'`. Such listings are usually right to a few tens of

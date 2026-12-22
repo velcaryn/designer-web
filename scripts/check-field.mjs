@@ -38,6 +38,8 @@ import { judgeFix } from '../lib/cloud/field/checkIn.js';
 import { describeDevice, sanitizeDeviceId } from '../lib/cloud/field/device.js';
 import { eventTime, minutesBetween, travelLeg, previousEvent, daySummary, fieldReport, fullDayStreak, openDayClose } from '../lib/cloud/field/metrics.js';
 import { dueState, openFollowUpsFrom } from '../lib/cloud/field/followupRules.js';
+import { historyMatch, historyRow, searchWords } from '../lib/cloud/field/historyRules.js';
+import { searchCatalog, brandsOf } from '../components/field/catalogSearch.js';
 import { sanitizeContacts, formatMinutes, formatDistance, missingQuotePrices, unpricedQuoteMessage, repPrice, MAX_REP_PRICE, guessPlaceType, mergeLinkedPlace, sanitizeNewPlace, placeLocationFields, isSamePlace } from '../lib/cloud/field/constants.js';
 import { firstUrl, mapsLinkKind, parseMapsUrl, sanitizePin, sanitizeMapsUrl, guessArea, textBesideUrl } from '../lib/cloud/field/mapsLink.js';
 import { resolveMapsLink } from '../lib/cloud/field/mapsResolve.js';
@@ -741,6 +743,43 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     check(/followUpClosed: null/.test(read('app/api/cloud/erp/field/plans/route.js')), 'planner: a follow-up the office marked done is still offered');
     // The board runs in the order things happened, so each leg sits under the stop it came from.
     check(/visitedOrder\(visits\)/.test(read('app/(erp)/cloud/dashboard/field/page.js')), 'board: stops are not shown in the order they were visited');
+}
+
+// ── 9. History, editing a finished visit, and the price list ───────────────
+{
+    // A search finds only this rep's own visits, and what is typed is never a pattern.
+    const m = historyMatch({ tenantId: 'T', employeeId: 'E1', q: 'karunya (a+', statuses: ['completed'] });
+    check(m.tenantId === 'T' && m.employeeId === 'E1', 'history: the search is scoped to the tenant and the rep');
+    check(m.$and.length === 2 && m.$and[1].$or[0]['place.name'].test('x (a+ y') && !m.$and[1].$or[0]['place.name'].test('aaa'), 'history: typed brackets and plus signs are text, not a pattern');
+    check(searchWords('  a b c d e f g h ').length === 5, 'history: at most five words are searched');
+    check(historyMatch({ tenantId: 'T', employeeId: 1, date: '2026-12-18', statuses: ['completed'] }).date === '2026-12-18' && !('date' in historyMatch({ tenantId: 'T', employeeId: 1, date: '18-12-2026', statuses: ['completed'] })), 'history: a day filter must be a real day key');
+    const row = historyRow({ _id: 'v', date: '2026-12-18', status: 'completed', place: { name: 'P', area: 'A', pin: { lat: 1, lng: 2 } }, checkIn: { at: 'x', fix: { lat: 9, lng: 9 } }, warnings: [{ code: 'x' }], notes: 'n', contacts: [{ name: 'Dr', phone: '9' }] });
+    check(!JSON.stringify(row).match(/"lat"|"lng"|warnings|fix/), 'history: a row carries no coordinates or warnings');
+    const hist = read('app/api/cloud/field/history/route.js');
+    check(/getFieldUser\(req\)/.test(hist) && !/officeVisit/.test(hist) && /employeeId/.test(hist), 'history route: rep-only, no office view of a visit');
+    const visitRoute = read('app/api/cloud/field/visits/[id]/route.js');
+    check(/status === 'in_progress' \|\| visit\.status === 'completed'/.test(visitRoute) && /editedAt/.test(visitRoute), 'visit PATCH: a finished visit can be corrected on any day, and says so (editedAt)');
+    check(/OUTCOME_KEYS\.includes\(body\.outcome\)/.test(visitRoute) && /visit\.status !== 'completed'\) set\.outcome = ''/.test(visitRoute), 'visit PATCH: a finished visit never loses its outcome');
+    const vp = read('app/(erp)/cloud/field/visit/[id]/page.js');
+    check(/Save changes/.test(vp) && /undoChanges/.test(vp) && /if \(data\?\.visit\?\.status === 'completed'\) return true/.test(vp), 'visit screen: a finished visit is saved with a button, not as it is typed');
+
+    // The price list: every word must match; stock first; the brands offered.
+    const mk = (name, manufacturer, stock, types = '', section = '') => ({ itemId: name, name, title: name, manufacturer, stock, types, section });
+    const cat = [
+        mk('Dispovan Needle', 'HMD', 0, '20 to 25 G'), mk('Syringe with Needle, 5 ml', 'MediPlus', 0), mk('Dispovan Syringe with Needle 5ml', 'HMD', 400),
+        mk('AV Fistula Needle', 'MediPlus', 0), mk('Spinal Needle', 'Romsons', 0), mk('Scalp Vein Set', 'HMD', 100),
+        ...['Single Lumen', 'Double Lumen, Paediatric', 'Double Lumen, Adult', 'Triple Lumen, Paediatric', 'Triple Lumen, Adult', 'Four Lumen, Adult'].map(t => mk(`CVC Kit, ${t}`, 'MediPlus', 0, '', 'Central Venous Access')),
+        mk('CVC Drape', 'Micro Barrier', 0),
+    ];
+    const needle = searchCatalog(cat, 'needle');
+    check(['HMD', 'MediPlus', 'Romsons'].every(b => needle.some(i => i.manufacturer === b)), 'price list: "needle" finds the HMD, MediPlus and Romsons needles');
+    check(needle[0].stock > 0, 'price list: what is in stock comes first');
+    check(searchCatalog(cat, 'cvc kit mediplus').length === 6, 'price list: "cvc kit mediplus" finds all six MediPlus CVC kits');
+    check(searchCatalog(cat, 'cvc').length === 7 && searchCatalog(cat, 'cvc', 'MediPlus').length === 6, 'price list: the brand filter narrows a search');
+    check(searchCatalog(cat, 'lumen paediatric').length === 2, 'price list: every word must match');
+    check(brandsOf(cat)[0].brand === 'MediPlus', 'price list: brands are listed with the most products first');
+    const catalogRoute = read('app/api/cloud/field/catalog/route.js');
+    check(!/costPrice/.test(catalogRoute.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'catalog: the cost price is never read');
 }
 
 if (failures.length) {

@@ -5,6 +5,7 @@ import { getFieldUser, ownVisit } from '@/lib/cloud/field/auth';
 import { istDayKey, isDayKey, directionsLink } from '@/lib/cloud/field/geo';
 import { sanitizeContacts, sanitizeNotes, OUTCOME_KEYS } from '@/lib/cloud/field/constants';
 import { VISITS, publicVisit } from '@/lib/cloud/field/server';
+import { earlierVisitsTo } from '@/lib/cloud/field/history';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,6 +40,8 @@ export async function GET(req, context) {
                 pdf: d.docNumber && d.secretKey && d.status !== 'draft' ? `/api/cloud/documents/${d._id}/pdf?key=${d.secretKey}` : null,
             })),
             isToday: visit.date === istDayKey(),
+            // What he wrote the last times he was here, to read before going in.
+            earlier: await earlierVisitsTo(db, { tenantId: user.tenantId, employeeId: visit.employeeId, clientId: visit.clientId, excludeId: visit._id, onOrBefore: visit.date }),
         });
     } catch (err) {
         return NextResponse.json({ error: safeCloudError(err, 'GET /api/cloud/field/visits/[id]') }, { status: 500 });
@@ -47,9 +50,11 @@ export async function GET(req, context) {
 
 /**
  * PATCH /api/cloud/field/visits/[id] { notes?, contacts?, outcome?, nextFollowUp? }
- * Saves what the rep has typed so far. Open on a checked-in visit, and on a
- * completed one until the end of that day, so a detail remembered in the
- * auto-rickshaw can still be added.
+ * Saves what the rep has typed. Open on a checked-in visit and on a completed
+ * one, on any day: he can come back to a hospital's visit to correct or add to
+ * it (a number remembered later, a note he wants to keep current). Each such
+ * save is stamped `editedAt`, so the office can tell a note was revised. A
+ * visit that was skipped or never started stays as it is.
  */
 export async function PATCH(req, context) {
     try {
@@ -59,16 +64,21 @@ export async function PATCH(req, context) {
         const { id } = await context.params;
         const visit = await ownVisit(db, ctx, id);
         if (!visit) return NextResponse.json({ error: 'Visit not found.' }, { status: 404 });
-        const editable = visit.status === 'in_progress' || (visit.status === 'completed' && visit.date === istDayKey());
+        const editable = visit.status === 'in_progress' || visit.status === 'completed';
         if (!editable) return NextResponse.json({ error: 'This visit can no longer be changed.' }, { status: 409 });
 
         const body = await req.json().catch(() => ({}));
         const set = { updatedAt: new Date() };
         if (body.notes !== undefined) set.notes = sanitizeNotes(body.notes);
         if (body.contacts !== undefined) set.contacts = sanitizeContacts(body.contacts);
-        if (body.outcome !== undefined) set.outcome = OUTCOME_KEYS.includes(body.outcome) ? body.outcome : '';
+        if (body.outcome !== undefined) {
+            // A finished visit always has an outcome: a blank one is ignored there.
+            if (OUTCOME_KEYS.includes(body.outcome)) set.outcome = body.outcome;
+            else if (visit.status !== 'completed') set.outcome = '';
+        }
         if (body.nextFollowUp !== undefined) set.nextFollowUp = isDayKey(body.nextFollowUp) ? body.nextFollowUp : null;
-        await db.collection(VISITS).updateOne({ _id: visit._id }, { $set: set });
+        if (visit.status === 'completed') set.editedAt = set.updatedAt;
+        await db.collection(VISITS).updateOne({ _id: visit._id, status: visit.status }, { $set: set });
         return NextResponse.json({ success: true, visit: publicVisit({ ...visit, ...set }) });
     } catch (err) {
         return NextResponse.json({ error: safeCloudError(err, 'PATCH /api/cloud/field/visits/[id]') }, { status: 500 });

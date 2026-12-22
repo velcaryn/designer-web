@@ -6,6 +6,7 @@ import { istDayKey, isDayKey, isApproxPin } from '@/lib/cloud/field/geo';
 import { daySummary } from '@/lib/cloud/field/metrics';
 import { loadDay, publicVisit } from '@/lib/cloud/field/server';
 import { notificationScope } from '@/lib/cloud/notify';
+import { lastVisitsTo } from '@/lib/cloud/field/history';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,13 +42,15 @@ export async function GET(req) {
         const date = isDayKey(asked) ? asked : today;
         const { day, visits } = await loadDay(db, user.tenantId, employeeId, date);
         const pins = await currentPins(db, user.tenantId, visits);
+        // For each stop not yet done: when he was last there and what came of it.
+        const last = await lastVisitsTo(db, { tenantId: user.tenantId, employeeId, clientIds: visits.filter(v => v.status === 'planned').map(v => v.clientId), beforeDate: date });
         const unread = await db.collection('erp_notifications').countDocuments({ ...notificationScope(user), readBy: { $ne: String(user.sub) } });
         return NextResponse.json({
             date,
             today,
             isToday: date === today,
             day: day ? { start: day.start || null, end: day.end || null, status: day.status } : null,
-            visits: visits.map(v => ({ ...publicVisit(v), mapPin: pins.get(String(v.clientId)) || pinOf(v.place?.pin) })),
+            visits: visits.map(v => ({ ...publicVisit(v), mapPin: pins.get(String(v.clientId)) || pinOf(v.place?.pin), lastVisit: last.get(String(v.clientId)) || null })),
             summary: daySummary(day, visits),
             unread,
         });

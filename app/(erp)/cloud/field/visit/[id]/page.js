@@ -9,6 +9,11 @@
  * clock sits under Check out, where the eye already is when leaving.
  * Quotes and invoices can be made from here. Check out needs an outcome and
  * lands on a small celebration with the next stop one tap away.
+ *
+ * Finished: the same four things stay open, on any day, but nothing is saved
+ * as it is typed. A bar appears as soon as something differs from what was
+ * saved, with "Save changes" (and "Undo"); saving confirms with the time. A
+ * visit still being recorded keeps saving as it goes.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -26,7 +31,7 @@ import Sheet from '@/components/field/Sheet';
 import Celebrate from '@/components/field/Celebrate';
 import ShareButtons from '@/components/field/ShareButtons';
 import { MAX_PHOTOS_PER_VISIT, MAX_CONTACTS_PER_VISIT } from '@/lib/cloud/field/constants';
-import { timeIST, clock, metres, nowHHMM, formatMinutes, formatDistance, placeTypeOf, OUTCOMES, dayLabel, docAmount } from '@/components/field/fmt';
+import { timeIST, clock, metres, nowHHMM, formatMinutes, formatDistance, placeTypeOf, OUTCOMES, dayLabel, docAmount, outcomeLabel } from '@/components/field/fmt';
 
 const OUTCOME_ICONS = { order: '🧾', follow_up: '📅', info: '💬', not_met: '🚪', not_interested: '✋' };
 const SKIP_REASONS = ['Closed today', 'Person not available', 'Ran out of time', 'Moved to another day'];
@@ -131,8 +136,19 @@ export default function FieldVisit() {
     const visit = data?.visit;
     const live = visit?.status === 'in_progress';
     const now = useTick(live);
+    // A finished visit is changed on the screen first and saved with one tap.
+    const finished = visit?.status === 'completed';
+    const [saving, setSaving] = useState(false);
+    const [allEarlier, setAllEarlier] = useState(false);
+    const dirty = finished && (() => {
+        const kept = formOf(visit);
+        return form.notes !== kept.notes || form.outcome !== kept.outcome || (form.nextFollowUp || '') !== (kept.nextFollowUp || '')
+            || JSON.stringify(form.contacts) !== JSON.stringify(kept.contacts);
+    })();
 
     async function save(patch) {
+        // A finished visit waits for "Save changes".
+        if (data?.visit?.status === 'completed') return true;
         const r = await api(`/api/cloud/field/visits/${id}`, { method: 'PATCH', body: patch });
         if (!r.ok) { toast.error(r.data?.error || 'Not saved.'); return false; }
         keep(r.data.visit);
@@ -268,6 +284,27 @@ export default function FieldVisit() {
     }
 
     // ── Details ───────────────────────────────────────────────────────────
+    async function saveChanges() {
+        if (!dirty || saving) return;
+        if (!form.outcome) { toast.error('Choose what came of the visit.'); return; }
+        setSaving(true);
+        const r = await api(`/api/cloud/field/visits/${id}`, { method: 'PATCH', body: { notes: form.notes, contacts: form.contacts, outcome: form.outcome, nextFollowUp: form.nextFollowUp || null } });
+        setSaving(false);
+        if (!r.ok) { toast.error(r.offline ? 'No signal. Your changes are still here: try again when it is back.' : (r.data?.error || 'Not saved.')); return; }
+        edited.current.clear();
+        notesSaved.current = r.data.visit.notes || '';
+        keep(r.data.visit);
+        setForm(formOf(r.data.visit));
+        navigator.vibrate?.(30);
+        toast.success(`Saved at ${timeIST(new Date().toISOString())}. Your notes for ${visit.place?.name} are updated.`, { duration: 4500 });
+        refresh();
+    }
+    function undoChanges() {
+        edited.current.clear();
+        setForm(formOf(visit));
+        setAdding(false);
+        setDraft(EMPTY_CONTACT);
+    }
     async function addContact(c) {
         if (!c.name.trim() && !c.phone.trim()) { toast.error('Add at least a name or a phone number.'); return; }
         edited.current.add('contacts');
@@ -326,17 +363,45 @@ export default function FieldVisit() {
 
     const place = data.place || {};
     const type = placeTypeOf(visit.place?.type);
-    const editable = live || (visit.status === 'completed' && data.isToday);
+    // Back goes to where he came from (History, the day, the map); with nothing behind it, to today.
+    const goBack = () => { if (window.history.length > 1) router.back(); else router.push('/cloud/field'); };
+    const editable = live || visit.status === 'completed';
     const planned = visit.status === 'planned';
     const ci = visit.checkIn;
     const leg = ci?.travel;
     const mustTypeLeft = live && !data.isToday;
     const known = (place.knownContacts || []).filter(k => !form.contacts.some(c => (c.phone && c.phone === k.phone) || c.name === k.name));
 
+    const earlier = data.earlier || [];
+    const shownEarlier = allEarlier ? earlier : earlier.slice(0, 2);
+    const earlierCard = earlier.length > 0 && (
+        <section className="vbf-card vbf-earlier" aria-label="Earlier visits here">
+            <h2 className="vbf-card__title">🕘 Your earlier visits here</h2>
+            {shownEarlier.map(e => (
+                <Link key={e._id} href={`/cloud/field/visit/${e._id}`} className="vbf-earlier__item">
+                    <span className="vbf-earlier__top">
+                        <strong>{dayLabel(e.date, { long: true })}</strong>
+                        {e.outcome && <span className="vbf-pill vbf-pill--info">{OUTCOME_ICONS[e.outcome]} {outcomeLabel(e.outcome)}</span>}
+                    </span>
+                    {e.notes ? <span className="vbf-earlier__notes">{e.notes}</span> : <span className="vbf-hist__none">No notes written</span>}
+                    {(e.people.length > 0 || e.nextFollowUp) && (
+                        <span className="vbf-earlier__foot">
+                            {e.people.length > 0 && <span>👤 {e.people.map(p => p.name || p.phone).filter(Boolean).slice(0, 3).join(', ')}</span>}
+                            {e.nextFollowUp && <span>📅 Follow up {dayLabel(e.nextFollowUp)}</span>}
+                        </span>
+                    )}
+                </Link>
+            ))}
+            {earlier.length > 2 && (
+                <button type="button" className="vbf-btn vbf-btn--ghost vbf-btn--sm" onClick={() => setAllEarlier(v => !v)}>{allEarlier ? 'Show fewer' : `Show all ${earlier.length}`}</button>
+            )}
+        </section>
+    );
+
     return (
         <>
             <div className="vbf-top">
-                <Link href="/cloud/field" className="vbf-icon-btn" aria-label="Back to today"><ArrowLeft size={20} aria-hidden="true" /></Link>
+                <button type="button" className="vbf-icon-btn" aria-label="Back" onClick={goBack}><ArrowLeft size={20} aria-hidden="true" /></button>
                 <div style={{ flex: 1, minWidth: 0 }}>
                     <h1 className="vbf-top__title">{visit.place?.name}</h1>
                     <p className="vbf-top__sub">{type.icon} {[type.label, visit.place?.area].filter(Boolean).join(' · ')}{data.isToday ? '' : ` · ${dayLabel(visit.date)}`}</p>
@@ -385,6 +450,7 @@ export default function FieldVisit() {
             {visit.status === 'skipped' && (
                 <div className="vbf-flag">⏭ Skipped{visit.skipReason ? `: ${visit.skipReason}` : ''}</div>
             )}
+            {(planned || visit.status === 'skipped') && earlierCard}
 
             {planned && data.isToday && (
                 <div className="vbf-cta">
@@ -398,6 +464,13 @@ export default function FieldVisit() {
 
             {(live || visit.status === 'completed') && (
                 <>
+                    {live && earlierCard}
+                    {finished && (
+                        <p className="vbf-editnote" role="note">
+                            ✏️ You can still change this visit. Edit the notes, people or outcome, then tap <strong>Save changes</strong>.
+                            {visit.editedAt && <span> Last updated {dayLabel(String(visit.editedAt).slice(0, 10))}, {timeIST(visit.editedAt)}.</span>}
+                        </p>
+                    )}
                     <Step done={form.contacts.length > 0} title="Person met" hint={form.contacts.length ? `${form.contacts.length}` : 'Who did you meet?'}>
                         {form.contacts.map((c, i) => (
                             <div key={`${c.name}-${c.phone}-${i}`} className="vbf-contact">
@@ -512,6 +585,15 @@ export default function FieldVisit() {
                         )}
                     </section>
                 </>
+            )}
+
+            {finished && earlierCard}
+            {finished && dirty && (
+                <div className="vbf-cta vbf-savebar" role="region" aria-label="Unsaved changes">
+                    <p className="vbf-savebar__text"><span className="vbf-savebar__dot" aria-hidden="true" /> You have changes that are not saved yet.</p>
+                    <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--lg vbf-btn--block" disabled={saving || !form.outcome} onClick={saveChanges}>{saving ? 'Saving…' : '💾 Save changes'}</button>
+                    <button type="button" className="vbf-btn vbf-btn--quiet" disabled={saving} onClick={undoChanges}>Undo my changes</button>
+                </div>
             )}
 
             {live && (

@@ -10,7 +10,7 @@
  * invoice can leave one empty: the office prices it when it approves it.
  * A price the rep sets is shown to the office beside the list price.
  */
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'react-hot-toast';
@@ -20,6 +20,8 @@ import { useField } from '@/components/field/FieldShell';
 import ShareButtons from '@/components/field/ShareButtons';
 import { computeInvoice } from '@/lib/cloud/invoice/calc';
 import { perLineUnit, perBaseUnit, toBaseQty } from '@/lib/cloud/inventory/units';
+import { searchCatalog, brandsOf } from '@/components/field/catalogSearch';
+import ProductCard from '@/components/field/ProductCard';
 import { formatRupees, placeTypeOf, missingQuotePrices, unpricedQuoteMessage, repPrice, OPEN_QUOTE_LABEL } from '@/components/field/fmt';
 
 const money = (n) => formatRupees(n);
@@ -82,12 +84,25 @@ function Builder() {
     const someUnpriced = lines.some(l => !(l.rate > 0));
     const hasBuyer = !!customer || (isQuote && openQuote);
 
-    const results = useMemo(() => {
+    const [brand, setBrand] = useState('');
+    // Searching: every word must be found; what is in stock first. With nothing typed, the stocked items.
+    const found = useMemo(() => {
         const items = catalog?.items || [];
-        const t = q.trim().toLowerCase();
-        if (!t) return items.slice(0, 30);
-        return items.filter(i => `${i.name} ${i.manufacturer} ${i.pack}`.toLowerCase().includes(t)).slice(0, 40);
+        if (!q.trim()) return items.filter(i => i.stock > 0).concat(items.filter(i => !(i.stock > 0)));
+        return searchCatalog(items, q);
     }, [catalog, q]);
+    const brands = useMemo(() => brandsOf(found), [found]);
+    const chosen = brands.some(b => b.brand === brand) ? brand : '';
+    const results = useMemo(() => (chosen ? found.filter(i => i.manufacturer === chosen) : found).slice(0, 40), [found, chosen]);
+
+    // "Quote it" on the price list arrives with the product already chosen.
+    const preAdd = useRef(params.get('add') || '');
+    useEffect(() => {
+        if (!preAdd.current || !catalog) return;
+        const item = (catalog.items || []).find(i => i.itemId === preAdd.current);
+        preAdd.current = '';
+        if (item) add(item);
+    }, [catalog]);
 
     function add(item) {
         const unit = item.units[item.units.length - 1];
@@ -277,24 +292,22 @@ function Builder() {
 
             <section className="vbf-card">
                 <h2 className="vbf-card__title"><Search size={18} aria-hidden="true" /> Add items</h2>
-                <input className="vbf-input" type="search" placeholder="Search products" value={q} onChange={e => setQ(e.target.value)} aria-label="Search products" />
+                <input className="vbf-input" type="search" placeholder="Search products: needle, CVC kit, cannula…" value={q} onChange={e => setQ(e.target.value)} aria-label="Search products" />
+                {brands.length > 1 && (
+                    <div className="vbf-row vbf-brands" role="radiogroup" aria-label="Brand">
+                        <button type="button" role="radio" aria-checked={!chosen} className={`vbf-chip${!chosen ? ' is-active' : ''}`} onClick={() => setBrand('')}>All brands</button>
+                        {brands.map(b => (
+                            <button key={b.brand} type="button" role="radio" aria-checked={chosen === b.brand} className={`vbf-chip${chosen === b.brand ? ' is-active' : ''}`} onClick={() => setBrand(chosen === b.brand ? '' : b.brand)}>{b.brand} ({b.count})</button>
+                        ))}
+                    </div>
+                )}
                 {catalog === null ? <p className="vbf-muted">Loading the catalog…</p> : (
                     <ul className="vbf-items">
                         {results.map(i => {
                             const inCart = cart.some(c => c.itemId === i.itemId);
-                            const unit = i.units[i.units.length - 1];
-                            return (
-                                <li key={i.itemId} className={`vbf-item${inCart ? ' is-active' : ''}`}>
-                                    <div className="vbf-item__main">
-                                        <span className="vbf-item__name">{i.name}</span>
-                                        <span className="vbf-item__meta">{[i.manufacturer, i.pack].filter(Boolean).join(' · ')}{i.manufacturer || i.pack ? ' · ' : ''}{i.price > 0 ? `${money(perLineUnit(i, i.price, unit))} per ${unit}` : 'No list price'}</span>
-                                        <span className={`vbf-item__stock${i.stock > 0 ? '' : ' is-low'}`}>{i.stock > 0 ? i.stockText : 'Out of stock'}</span>
-                                    </div>
-                                    <button type="button" className="vbf-btn vbf-btn--sm" onClick={() => add(i)} disabled={inCart}>{inCart ? 'Added' : 'Add'}</button>
-                                </li>
-                            );
+                            return <ProductCard key={i.itemId} item={i} active={inCart} action={<button type="button" className="vbf-btn vbf-btn--sm" onClick={() => add(i)} disabled={inCart}>{inCart ? 'Added' : 'Add'}</button>} />;
                         })}
-                        {results.length === 0 && <li className="vbf-muted">No product by that name.</li>}
+                        {results.length === 0 && <li className="vbf-muted">No product matches that.</li>}
                     </ul>
                 )}
             </section>

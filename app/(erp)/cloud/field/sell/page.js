@@ -65,6 +65,7 @@ export default function FieldSell() {
             <div className="vbf-top">
                 <h1 className="vbf-top__title">Quotes &amp; invoices</h1>
             </div>
+            <Link className="vbf-btn vbf-btn--block vbf-pricelink" href="/cloud/field/sell/prices">🏷️ Price list: search any product and its rate</Link>
             <div className="vbf-grid2">
                 <Link className="vbf-btn vbf-btn--primary" href="/cloud/field/sell/new?type=Quote">📝 New quote</Link>
                 <Link className="vbf-btn" href="/cloud/field/sell/new?type=Invoice">🧾 New invoice</Link>

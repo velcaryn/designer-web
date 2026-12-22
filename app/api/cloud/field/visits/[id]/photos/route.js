@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { ObjectId, Binary } from 'mongodb';
 import { safeCloudError } from '@/lib/cloudAuth';
 import { getFieldUser, ownVisit } from '@/lib/cloud/field/auth';
-import { istDayKey } from '@/lib/cloud/field/geo';
 import { MAX_PHOTOS_PER_VISIT } from '@/lib/cloud/field/constants';
 import { decodeImageDataUrl } from '@/lib/cloud/field/media';
 import { VISITS, MEDIA } from '@/lib/cloud/field/server';
@@ -28,8 +27,8 @@ export async function POST(req, context) {
         const { id } = await context.params;
         const visit = await ownVisit(db, ctx, id);
         if (!visit) return NextResponse.json({ error: 'Visit not found.' }, { status: 404 });
-        const open = visit.status === 'in_progress' || (visit.status === 'completed' && visit.date === istDayKey());
-        if (!open) return NextResponse.json({ error: 'Photos can be added while checked in, or later the same day.' }, { status: 409 });
+        const open = visit.status === 'in_progress' || visit.status === 'completed';
+        if (!open) return NextResponse.json({ error: 'Photos can be added once you are checked in.' }, { status: 409 });
         if ((visit.photos || []).length >= MAX_PHOTOS_PER_VISIT) return NextResponse.json({ error: `A visit holds at most ${MAX_PHOTOS_PER_VISIT} photos.` }, { status: 400 });
 
         const body = await req.json().catch(() => ({}));
@@ -49,7 +48,7 @@ export async function POST(req, context) {
     }
 }
 
-/** DELETE /api/cloud/field/visits/[id]/photos?photoId= - remove a photo taken by mistake, same day only. */
+/** DELETE /api/cloud/field/visits/[id]/photos?photoId= - remove a photo taken by mistake, while the visit is open or finished. */
 export async function DELETE(req, context) {
     try {
         const ctx = await getFieldUser(req);
@@ -58,7 +57,7 @@ export async function DELETE(req, context) {
         const { id } = await context.params;
         const visit = await ownVisit(db, ctx, id);
         if (!visit) return NextResponse.json({ error: 'Visit not found.' }, { status: 404 });
-        if (visit.date !== istDayKey()) return NextResponse.json({ error: 'Only today\'s photos can be removed.' }, { status: 409 });
+        if (visit.status !== 'in_progress' && visit.status !== 'completed') return NextResponse.json({ error: 'This visit has no photos to remove.' }, { status: 409 });
         const photoId = new URL(req.url).searchParams.get('photoId');
         if (!photoId || !ObjectId.isValid(photoId) || !(visit.photos || []).map(String).includes(photoId)) {
             return NextResponse.json({ error: 'Photo not found.' }, { status: 404 });

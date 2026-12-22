@@ -12,6 +12,10 @@ export const dynamic = 'force-dynamic';
  * base unit, GST, the units a line can be in, and the stock he can promise
  * (unexpired, in the warehouse invoices issue from). Never the cost price or
  * the supplier: a rep sees the price list, not the margin.
+ *
+ * The December 2026 price list is loaded as items, so every product on it is
+ * here with its brand (manufacturer), section, types, rate, MRP and box; those
+ * with no stock simply show 0 and can still be quoted.
  */
 export async function GET(req) {
     try {
@@ -21,7 +25,7 @@ export async function GET(req) {
         const tenantId = user.tenantId;
         const [items, warehouse] = await Promise.all([
             db.collection('tenant_products').find({ tenantId }, {
-                projection: { itemId: 1, name: 1, manufacturer: 1, pack: 1, unit: 1, packUnit: 1, unitsPerPack: 1, defaultUnitPrice: 1, mrp: 1, taxRate: 1, hsnCode: 1 },
+                projection: { itemId: 1, name: 1, manufacturer: 1, pack: 1, unit: 1, packUnit: 1, unitsPerPack: 1, defaultUnitPrice: 1, mrp: 1, taxRate: 1, hsnCode: 1, section: 1, types: 1, listName: 1, priceList: 1, listOrder: 1 },
             }).sort({ name: 1 }).toArray(),
             resolveIssueWarehouse(db, tenantId, null),
         ]);
@@ -41,6 +45,8 @@ export async function GET(req) {
                 const qty = Math.round((available.get(i.itemId) || 0) * 1000) / 1000;
                 return {
                     itemId: i.itemId, name: i.name, manufacturer: i.manufacturer || '', pack: i.pack || '',
+                    // For the price list screen: the product as the list names it, its types, and its section.
+                    title: i.listName || i.name, types: i.types || '', section: i.section || '', priceList: i.priceList || '', order: Number.isFinite(i.listOrder) ? i.listOrder : null,
                     unit: i.unit || 'Nos', packUnit: pack?.unit || null, unitsPerPack: pack?.size || 1, units: unitChoices(i),
                     price: Number(i.defaultUnitPrice) || 0, mrp: Number(i.mrp) || 0, taxRate: Number(i.taxRate) || 0,
                     stock: qty, stockText: describeStock(i, qty),

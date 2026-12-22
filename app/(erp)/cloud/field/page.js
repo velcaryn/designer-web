@@ -193,6 +193,9 @@ export default function FieldToday() {
                                         <span className="vbf-stop__name">{type.icon} {v.place?.name}</span>
                                     </Link>
                                     <span className="vbf-stop__meta">{[type.label, v.place?.area].filter(Boolean).join(' · ')}{v.planned ? '' : ' · added by you'}</span>
+                                    {v.status === 'planned' && v.lastVisit && (
+                                        <span className="vbf-stop__last">🕘 Last visit {dayLabel(v.lastVisit.date)}{v.lastVisit.outcome ? `: ${outcomeLabel(v.lastVisit.outcome)}` : ''}{v.lastVisit.notes ? ` · ${v.lastVisit.notes}` : ''}</span>
+                                    )}
                                     {v.followUp?.date && <span className="vbf-stop__follow">📅 Follow-up from your visit on {dayLabel(v.followUp.date)}</span>}
                                     {v.place?.address && v.status !== 'completed' && <span className="vbf-stop__addr">📍 {shortAddress(v.place.address)}</span>}
                                     {v.purpose && v.status === 'planned' && <span className="vbf-stop__purpose">📝 {v.purpose}</span>}
