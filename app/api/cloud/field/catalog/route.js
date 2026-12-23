@@ -25,7 +25,7 @@ export async function GET(req) {
         const tenantId = user.tenantId;
         const [items, warehouse] = await Promise.all([
             db.collection('tenant_products').find({ tenantId }, {
-                projection: { itemId: 1, name: 1, manufacturer: 1, pack: 1, unit: 1, packUnit: 1, unitsPerPack: 1, defaultUnitPrice: 1, mrp: 1, taxRate: 1, hsnCode: 1, section: 1, types: 1, listName: 1, priceList: 1, listOrder: 1 },
+                projection: { itemId: 1, name: 1, manufacturer: 1, pack: 1, unit: 1, packUnit: 1, unitsPerPack: 1, defaultUnitPrice: 1, mrp: 1, taxRate: 1, hsnCode: 1, section: 1, types: 1, listName: 1, priceListLinked: 1, priceList: 1, listOrder: 1 },
             }).sort({ name: 1 }).toArray(),
             resolveIssueWarehouse(db, tenantId, null),
         ]);
@@ -46,7 +46,9 @@ export async function GET(req) {
                 return {
                     itemId: i.itemId, name: i.name, manufacturer: i.manufacturer || '', pack: i.pack || '',
                     // For the price list screen: the product as the list names it, its types, and its section.
-                    title: i.listName || i.name, types: i.types || '', section: i.section || '', priceList: i.priceList || '', order: Number.isFinite(i.listOrder) ? i.listOrder : null,
+                    // An item in stock in one size keeps its own name: two sizes priced from one row of the list
+                    // (Kit Kath 20G and 22G) would otherwise be two cards that read the same.
+                    title: (i.priceListLinked ? i.name : i.listName) || i.name, types: i.types || '', section: i.section || '', priceList: i.priceList || '', order: Number.isFinite(i.listOrder) ? i.listOrder : null,
                     unit: i.unit || 'Nos', packUnit: pack?.unit || null, unitsPerPack: pack?.size || 1, units: unitChoices(i),
                     price: Number(i.defaultUnitPrice) || 0, mrp: Number(i.mrp) || 0, taxRate: Number(i.taxRate) || 0,
                     stock: qty, stockText: describeStock(i, qty),

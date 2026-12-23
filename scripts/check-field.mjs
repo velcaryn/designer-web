@@ -780,6 +780,7 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     check(searchCatalog(cat, 'lumen paediatric').length === 2, 'price list: every word must match');
     check(brandsOf(cat)[0].brand === 'MediPlus', 'price list: brands are listed with the most products first');
     const catalogRoute = read('app/api/cloud/field/catalog/route.js');
+    check(/title: \(i\.priceListLinked \? i\.name : i\.listName\) \|\| i\.name/.test(catalogRoute), 'catalog: two sizes in stock, priced from one row of the list, must not read the same');
     check(!/costPrice/.test(catalogRoute.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'catalog: the cost price is never read');
 }
 
