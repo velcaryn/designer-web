@@ -10,7 +10,7 @@
     "lint": "eslint app components",
     "check:emdash": "node scripts/check-em-dash.mjs",
     "check:css": "node scripts/check-css-collisions.mjs",
-    "verify": "npm run check:emdash && npm run check:css && npm run check:brand && npm run check:demo-proof && npm run check:demo-unique && npm run check:demo-maps && npm run check:demo-images && npm run check:accounting && npm run check:entitlements && npm run check:batches && npm run check:invoice && npm run check:field && npm run lint && npm run build",
+    "verify": "npm run check:emdash && npm run check:css && npm run check:brand && npm run check:demo-proof && npm run check:demo-unique && npm run check:demo-maps && npm run check:demo-images && npm run check:accounting && npm run check:entitlements && npm run check:batches && npm run check:invoice && npm run check:field && npm run check:db-connection && npm run lint && npm run build",
     "check:brand": "node scripts/check-brand-leak.mjs",
     "check:contrast": "node scripts/check-contrast.mjs",
     "verify:full": "node scripts/verify-full.mjs",
@@ -25,7 +25,8 @@
     "check:entitlements": "node scripts/check-entitlements.mjs",
     "check:batches": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-batches.mjs",
     "check:invoice": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-invoice-calc.mjs",
-    "check:field": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-field.mjs"
+    "check:field": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-field.mjs",
+    "check:db-connection": "node --no-warnings scripts/check-db-connection.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

@@ -26,6 +26,7 @@
  *  8. The office's board: when a follow-up is due and when it is answered,
  *     an open day counted to now (not midnight), the office's note kept from
  *     the phone and its PATCH unable to touch the rep's record.
+ *  10. A server that cannot check a session is no signal, not a sign-out.
  *  6. Google Maps links: what a long link says, which hosts count, and that a
  *     short link is followed only to Google's Maps hosts (a fake fetch proves
  *     it without a network).
@@ -782,9 +783,32 @@ const handlers = (src) => (src.match(/export async function (GET|POST|PUT|PATCH|
     check(!/costPrice/.test(catalogRoute.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'catalog: the cost price is never read');
 }
 
+// ── 10. "Cannot check" is not "signed out" ──────────────────────────────────
+{
+    // A 401 sends the phone to the sign-in page. When the database does not
+    // answer, the session is refused with something else, and the phone keeps
+    // the plan and the tap.
+    const cloudAuth = read('lib/cloudAuth.js');
+    const account = cloudAuth.slice(cloudAuth.indexOf('export async function getCloudUser'), cloudAuth.indexOf('export async function replacedFieldSession'));
+    check(/catch \(err\) \{[^}]*throw new SessionUnavailableError\(err\);/.test(account), 'getCloudUser: a database that does not answer reads as signed out');
+    const front = read('lib/cloud/field/auth.js');
+    check(/instanceof SessionUnavailableError/.test(front) && /code: 'unavailable'/.test(front) && /status: 503/.test(front), "getFieldUser: a session it could not check must answer 503 'unavailable'");
+    check(/throw err;/.test(front), 'getFieldUser: any other fault must still reach the route, not pass for no signal');
+    check(/offline: res\.status === 503 && data\?\.code === 'unavailable'/.test(read('components/field/api.js')), 'field api: a server that could not check the session must count as no signal');
+    // Every route calls it inside its own try, so what it throws becomes a clean answer.
+    const walk = (d) => readdirSync(join(root, d)).flatMap(n => { const f = `${d}/${n}`; return statSync(join(root, f)).isDirectory() ? walk(f) : [f]; });
+    for (const f of walk('app/api/cloud/field').filter(p => p.endsWith('route.js'))) {
+        const src = read(f);
+        for (const m of src.matchAll(/await getFieldUser\(/g)) {
+            const before = src.slice(src.lastIndexOf('export async function', m.index), m.index);
+            check(/try \{/.test(before), `${f}: getFieldUser() is called outside a try`);
+        }
+    }
+}
+
 if (failures.length) {
     console.error(`check:field - ${failures.length} problem(s):`);
     for (const f of failures.slice(0, 40)) console.error(`  - ${f}`);
     process.exit(1);
 }
-console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads and prices, one phone per login, location warnings kept from the phone, open quotes, scoped styles, sized spans, field headers, Maps links and the resolver, sign-in passwords, two-step check-in and check-out, background alerts, kept plan, PDF first, follow-ups, office notes, open-day totals)');
+console.log('check:field - clean (distances, geofence, IST day, device time, travel and day totals, streak, fence, route gates, rep payloads and prices, one phone per login, location warnings kept from the phone, open quotes, scoped styles, sized spans, field headers, Maps links and the resolver, sign-in passwords, two-step check-in and check-out, background alerts, kept plan, PDF first, follow-ups, office notes, open-day totals, a server that cannot check a session)');

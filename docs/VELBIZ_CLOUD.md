@@ -39,6 +39,26 @@ is `velbiz_dev`. The live database is used only where `CLOUD_DB_NAME=velbiz`
 is set, which is the production Netlify site and nowhere else. A laptop, even
 running `next start`, cannot reach it by accident.
 
+The connection is opened by the first request that needs it, and a failed
+start is not kept: a quick failure (the address look-up) is tried once more,
+and after that the next request starts afresh (`lib/sharedConnection.mjs`,
+guarded by `check:db-connection`). It used to be opened as the server loaded
+and kept whatever became of it, so one failed look-up was the answer to every
+later request on that server copy: "An internal server error occurred" at
+sign-in, and "Please sign in again" for a rep already signed in, until the
+copy was replaced. On 23 December 2026 that threw a rep out in the middle of
+the day, three hours after signing in, and kept them out for up to 25 minutes.
+The cause was found by refusing the first look-up in a local run, which gives
+exactly that; the live server's own log was not to hand, but the rep's failed
+tries had left nothing in the sign-in counter, which is kept in the same
+database.
+
+A database that does not answer is never read as "signed out".
+`getCloudUser()` throws `SessionUnavailableError`, which a route's own catch
+answers with 500; the field app's routes answer 503 `unavailable`, which the
+phone treats as no signal, keeping the plan on screen and the tap to send
+again.
+
 Indexes: `node --env-file=.env.local scripts/setup-indexes.cjs` (idempotent).
 
 ## Environment variables (Netlify, production)

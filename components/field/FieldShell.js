@@ -104,6 +104,7 @@ export default function FieldShell({ children }) {
         return (
             <div className="vbf vbf-boot">
                 <p className="vbf-boot__error" role="alert">{state.error}</p>
+                <button type="button" className="vbf-btn vbf-btn--primary" onClick={() => window.location.reload()}>Try again</button>
                 <button type="button" className="vbf-btn vbf-btn--ghost" onClick={signOut}>Sign out</button>
             </div>
         );
