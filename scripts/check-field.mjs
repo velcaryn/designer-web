@@ -4,7 +4,8 @@
  *
  *  1. Distances, the geofence, the business day in India time, device-time
  *     clamping, travel legs, a day's totals and the streak, against values
- *     worked out by hand.
+ *     worked out by hand. The km a rep gives on ending the day: a number or
+ *     words, kept apart from the measured km, and never a reason to refuse.
  *  2. The fence: a 'field' session reaches the field API and the session
  *     route and nothing else; a 'field' user holds no module right. Sign-in:
  *     a stray space or tab at the end of a pasted password still signs in,
@@ -41,7 +42,7 @@ import { eventTime, minutesBetween, travelLeg, previousEvent, daySummary, fieldR
 import { dueState, openFollowUpsFrom } from '../lib/cloud/field/followupRules.js';
 import { historyMatch, historyRow, searchWords } from '../lib/cloud/field/historyRules.js';
 import { searchCatalog, brandsOf } from '../components/field/catalogSearch.js';
-import { sanitizeContacts, formatMinutes, formatDistance, missingQuotePrices, unpricedQuoteMessage, repPrice, MAX_REP_PRICE, guessPlaceType, mergeLinkedPlace, sanitizeNewPlace, placeLocationFields, isSamePlace } from '../lib/cloud/field/constants.js';
+import { sanitizeContacts, formatMinutes, formatDistance, readTravelled, formatEnteredKm, enteredLine, MAX_DAY_KM, missingQuotePrices, unpricedQuoteMessage, repPrice, MAX_REP_PRICE, guessPlaceType, mergeLinkedPlace, sanitizeNewPlace, placeLocationFields, isSamePlace } from '../lib/cloud/field/constants.js';
 import { firstUrl, mapsLinkKind, parseMapsUrl, sanitizePin, sanitizeMapsUrl, guessArea, textBesideUrl } from '../lib/cloud/field/mapsLink.js';
 import { resolveMapsLink } from '../lib/cloud/field/mapsResolve.js';
 import { fieldSessionMayCall, fieldSessionCurrent } from '../lib/cloud/field/fence.js';
@@ -173,6 +174,22 @@ function splitSelectors(list) {
     check(fullDayStreak([...perDay, { date: '2026-12-15', startAt: 1, planned: 6, done: 2 }], '2026-12-15') === 3, 'streak: an unfinished today must not break it');
 
     check(sanitizeContacts([{ name: '  Dr. Ravi  ', phone: '98-765 43210x' }, { designation: 'nobody' }]).length === 1, 'contacts: an empty contact is kept');
+    // The km given on ending the day: a number, and words too.
+    const tr = (km, note) => JSON.stringify(readTravelled(km, note));
+    const is = (km, note = '') => JSON.stringify({ km, note });
+    check([['25', 25], [25, 25], [' 25 km ', 25], ['12.55 Kms.', 12.6], ['12,5', 12.5], ['.5', 0.5], ['0', 0], ['1,000', MAX_DAY_KM]].every(([typed, km]) => tr(typed) === is(km)), 'km entered: a plain number is not read as one, or is left in the note');
+    check(tr('about 20 to 25 km') === is(20, 'about 20 to 25 km') && tr('25', ' bus,  then bike ') === is(25, 'bus, then bike') && tr('', 'office bike') === is(null, 'office bike') && tr('by bus') === is(null, 'by bus'), 'km entered: words are refused or lost');
+    check([['', ''], [null, undefined], ['  ', ' '], ['.', '']].every(([a, b]) => tr(a, b) === 'null'), 'km entered: nothing typed counts as an entry');
+    check(tr('5000') === is(null, '5000') && readTravelled('9'.repeat(400)).note.length <= 100, 'km entered: a typing slip is believed, or a long one is stored whole');
+    check(formatEnteredKm(25) === '25 km' && formatEnteredKm(0) === '0 km' && formatEnteredKm(null) === '' && formatEnteredKm(undefined) === '', 'km entered: shown wrongly');
+    check(enteredLine({ enteredKm: 25, enteredNote: 'bus' }, 'Asha K') === '25 km, entered by Asha: “bus”' && enteredLine({ enteredKm: 0, enteredNote: '' }, 'Asha K') === '0 km, entered by Asha' && enteredLine({ enteredKm: null, enteredNote: 'by bus' }, 'Asha K') === 'Km not given. Note from Asha: “by bus”' && enteredLine({ enteredKm: null, enteredNote: '' }, 'Asha K') === '' && enteredLine(undefined, undefined) === '', 'km entered: the office line is wrong');
+    const gave = (date, travelled) => ({ employeeId: 'e1', date, start: { at: `${date}T03:30:00Z` }, end: { at: `${date}T12:30:00Z` }, ...(travelled ? { travelled } : {}) });
+    check(daySummary(gave('2026-12-15', { km: 25, note: 'bus' }), []).enteredKm === 25 && daySummary(gave('2026-12-15', { km: 25, note: 'bus' }), []).km === 0 && daySummary(gave('2026-12-15'), []).enteredKm === null && daySummary(null, []).enteredNote === '', 'km entered: lost from the day, or mixed with the measured km');
+    const gaveRep = fieldReport({ visits: [], days: [gave('2026-12-14', { km: 12.5, note: '' }), gave('2026-12-15', { km: 0, note: '' }), gave('2026-12-16', { km: null, note: 'by bus' }), gave('2026-12-17')], employees: [] }).reps[0];
+    check(gaveRep.enteredKm === 12.5 && gaveRep.enteredDays === 2, `km entered: the report adds ${gaveRep.enteredKm} over ${gaveRep.enteredDays} days, expected 12.5 over 2`);
+    const endRoute = read('app/api/cloud/field/day/end/route.js');
+    check(/readTravelled\(body\.km, body\.kmNote\)/.test(endRoute) && !/if \(!given\)[^\n]*status: 4/.test(endRoute), 'End day: the km is stored unread, or a day is refused for want of it (a tap kept on the phone would be lost)');
+    check(/readTravelled\(km, note\)/.test(read('components/field/EndDaySheet.js')) && /day\/end', body: \{ fix: loc\.fix \|\| null, \.\.\.travelled \}/.test(read('app/(erp)/cloud/field/page.js')), 'End day: the phone does not ask for the km, or does not send it');
     check(formatMinutes(65) === '1 h 05 min' && formatMinutes(38) === '38 min' && formatDistance(0.4) === '400 m' && formatDistance(3.25) === '3.3 km', 'formatting wrong');
 
     // A quote reaches the customer at once, so it needs a price on every line;

@@ -2,7 +2,7 @@
  * Display helpers for the field app. Times are shown in India time whatever
  * the phone's own clock zone, because every report and alert is in IST.
  */
-export { formatMinutes, formatDistance, formatRupees, placeTypeOf, outcomeLabel, OUTCOMES, PLACE_TYPES, missingQuotePrices, unpricedQuoteMessage, repPrice, OPEN_QUOTE_LABEL } from '@/lib/cloud/field/constants';
+export { formatMinutes, formatDistance, formatEnteredKm, enteredLine, readTravelled, MAX_DAY_KM, formatRupees, placeTypeOf, outcomeLabel, OUTCOMES, PLACE_TYPES, missingQuotePrices, unpricedQuoteMessage, repPrice, OPEN_QUOTE_LABEL } from '@/lib/cloud/field/constants';
 import { formatRupees as rupees } from '@/lib/cloud/field/constants';
 
 /** A document's amount, or "Price to be set" for an invoice the office has not priced yet. */

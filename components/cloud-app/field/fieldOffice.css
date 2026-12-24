@@ -93,6 +93,8 @@
 .vc-app .vfo-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); color: var(--text-primary); vertical-align: top; }
 .vc-app .vfo-table td.num, .vc-app .vfo-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .vc-app .vfo-table tr:last-child td { border-bottom: 0; }
+/* The km a rep entered, under the measured distance. A long note wraps instead of widening the table. */
+.vc-app .vfo-entered { display: block; max-width: 180px; margin-left: auto; font-size: 12px; color: var(--text-secondary); white-space: normal; overflow-wrap: anywhere; }
 .vc-app .vfo-table tr.is-click { cursor: pointer; }
 
 /* Planner */
@@ -186,6 +188,7 @@
 .vc-app .vfo-kpis--day .vfo-kpi { gap: 4px; background: var(--surface); }
 .vc-app .vfo-kpi__of { font-size: 13px; font-weight: var(--weight-semibold); color: var(--text-secondary); }
 .vc-app .vfo-kpi__value--sm { font-size: 17px; }
+.vc-app .vfo-kpi__note--entered { font-size: 13px; font-weight: var(--weight-semibold); color: var(--text-primary); overflow-wrap: anywhere; }
 .vc-app .vfo-kpi--warn { border-color: var(--status-warning-border); background: var(--status-warning-bg); }
 .vc-app .vfo-kpi--warn .vfo-kpi__note { color: var(--status-warning-fg); }
 

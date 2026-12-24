@@ -14,7 +14,7 @@ import { useMobile } from '@/components/mobile/MobileShell';
 import Photo from '@/components/mobile/Photo';
 import { DateBar, RepPicker, StatusPill, whereNow, pickEntry } from '@/components/mobile/parts';
 import { istDayKey, directionsLink } from '@/lib/cloud/field/geo';
-import { timeIST, formatMinutes, formatDistance, formatRupees, placeTypeOf, outcomeLabel, shortAddress, dayLabel } from '@/components/field/fmt';
+import { timeIST, formatMinutes, formatDistance, enteredLine, formatRupees, placeTypeOf, outcomeLabel, shortAddress, dayLabel } from '@/components/field/fmt';
 
 const telOf = (p) => String(p || '').replace(/[^\d+]/g, '');
 
@@ -41,6 +41,7 @@ function Hero({ entry, isToday, isFuture }) {
                     <div><dt>Orders</dt><dd>{s.ordersCount ? `${s.ordersCount} · ${formatRupees(s.ordersValue)}` : '-'}</dd></div>
                 </dl>
             </div>
+            {enteredLine(s, entry.rep.name) && <p className="vbm-hero__note">🛣 {enteredLine(s, entry.rep.name)}</p>}
             {(s.skipped > 0 || s.offsite > 0) && (
                 <p className="vbm-hero__note">{[s.skipped ? `${s.skipped} skipped` : '', s.offsite ? `${s.offsite} checked in away from the pin` : ''].filter(Boolean).join(' · ')}</p>
             )}

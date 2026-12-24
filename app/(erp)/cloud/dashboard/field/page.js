@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
-import { formatMinutes, formatDistance, formatRupees, placeTypeOf, OUTCOMES } from '@/lib/cloud/field/constants';
+import { formatMinutes, formatDistance, enteredLine, formatRupees, placeTypeOf, OUTCOMES } from '@/lib/cloud/field/constants';
 import {
     Meter, RepState, timeIST, dayIST, dayAndTime, todayIST, addDaysKey, visitFlags,
     VisitBadge, OUTCOME_META, reportGaps, visitedOrder, legFrom, contactLine, dueText,
@@ -239,6 +239,7 @@ function RepDay({ rep, day, state, summary: s, visits, date, today, open, toggle
                 <div className="vfo-kpi">
                     <span className="vfo-kpi__label">Travel</span>
                     <span className="vfo-kpi__value">{formatMinutes(s.travelMin)}</span>
+                    {enteredLine(s, rep.name) && <span className="vfo-kpi__note vfo-kpi__note--entered">{enteredLine(s, rep.name)}</span>}
                     <span className="vfo-kpi__note">{s.km > 0 ? `${formatDistance(s.km)}, straight line` : s.travelMin > 0 ? 'Distance not measured: no location at the start' : ''}</span>
                 </div>
                 <div className="vfo-kpi">

@@ -16,10 +16,10 @@ import { cachedDay, saveDay } from '@/components/field/cache';
 import ProgressRing from '@/components/field/ProgressRing';
 import AddVisitSheet from '@/components/field/AddVisitSheet';
 import NoticesSheet from '@/components/field/NoticesSheet';
-import Sheet from '@/components/field/Sheet';
+import EndDaySheet from '@/components/field/EndDaySheet';
 import Celebrate from '@/components/field/Celebrate';
 import { directionsLink } from '@/lib/cloud/field/geo';
-import { dayLabel, shortAddress, greeting, firstName, timeIST, clock, formatMinutes, formatDistance, formatRupees, placeTypeOf, outcomeLabel } from '@/components/field/fmt';
+import { dayLabel, shortAddress, greeting, firstName, timeIST, clock, formatMinutes, formatDistance, formatEnteredKm, formatRupees, placeTypeOf, outcomeLabel } from '@/components/field/fmt';
 
 function useTick(on) {
     const [now, setNow] = useState(() => Date.now());
@@ -45,7 +45,7 @@ export default function FieldToday() {
     const [data, setData] = useState(() => cachedDay(userId));
     const [error, setError] = useState('');
     const [busy, setBusy] = useState('');
-    const [sheet, setSheet] = useState(null); // 'add' | 'notices' | 'end'
+    const [sheet, setSheet] = useState(null); // 'add' | 'notices' | 'end' | 'km'
     const [ended, setEnded] = useState(null);
     const shown = useRef(data);
     useEffect(() => { shown.current = data; }, [data]);
@@ -93,10 +93,21 @@ export default function FieldToday() {
         load();
     }
 
-    async function endDay() {
+    /** The km of a day already ended, added or put right. Needs signal: nothing is lost if it fails, the sheet stays. */
+    async function saveKm(travelled) {
+        setBusy('km');
+        const r = await api('/api/cloud/field/day/end', { method: 'POST', body: travelled });
+        setBusy('');
+        if (!r.ok) { toast.error(r.offline ? 'No signal. Try again when you have it.' : r.data?.error || 'Could not save the km.'); return; }
+        setSheet(null);
+        toast.success('Saved.');
+        load();
+    }
+
+    async function endDay(travelled) {
         setBusy('end');
         const loc = await getFix();
-        const r = await sendOrQueue({ path: '/api/cloud/field/day/end', body: { fix: loc.fix || null }, label: 'End my day' });
+        const r = await sendOrQueue({ path: '/api/cloud/field/day/end', body: { fix: loc.fix || null, ...travelled }, label: 'End my day' });
         setBusy('');
         setSheet(null);
         if (r.queued) { toast('No signal. Your day end is saved on the phone and will be sent.', { icon: '📶' }); return; }
@@ -233,28 +244,23 @@ export default function FieldToday() {
                 <div className="vbf-card vbf-dayend">
                     <span className="vbf-dayend__trophy" aria-hidden="true">🏆</span>
                     <p className="vbf-dayend__title">Day ended at {timeIST(data.day.end.at)}</p>
-                    <p className="vbf-muted">{s.done} visit{s.done === 1 ? '' : 's'} done · {formatMinutes(s.onSiteMin)} on site · {formatDistance(s.km)} travelled</p>
+                    <p className="vbf-muted">{s.done} visit{s.done === 1 ? '' : 's'} done · {formatMinutes(s.onSiteMin)} on site · {formatEnteredKm(s.enteredKm) || formatDistance(s.km)} travelled</p>
+                    {s.enteredNote && <p className="vbf-muted">“{s.enteredNote}”</p>}
+                    <button type="button" className="vbf-btn vbf-btn--quiet" onClick={() => setSheet('km')}>{formatEnteredKm(s.enteredKm) || s.enteredNote ? 'Change today’s km' : 'Add today’s km'}</button>
                     <p className="vbf-muted">Going on to one more place? Check in there and your day opens again.</p>
                 </div>
             )}
 
             {sheet === 'add' && <AddVisitSheet onClose={() => setSheet(null)} />}
             {sheet === 'notices' && <NoticesSheet onClose={() => setSheet(null)} onRead={load} />}
-            {sheet === 'end' && (
-                <Sheet title="End your day?" icon="🌇" onClose={() => setSheet(null)}>
-                    <p className="vbf-sheet__text">
-                        {s.done} of {total} visit{total === 1 ? '' : 's'} done.
-                        {s.pending > 0 ? ` ${s.pending} not visited will show as not done.` : ''}
-                        {live ? ` You are still checked in at ${live.place?.name}; it will be checked out now.` : ''}
-                    </p>
-                    <div className="vbf-sheet__actions">
-                        <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--block" onClick={endDay} disabled={busy === 'end'}>{busy === 'end' ? 'Ending…' : 'End my day'}</button>
-                        <button type="button" className="vbf-btn vbf-btn--ghost vbf-btn--block" onClick={() => setSheet(null)}>Not yet</button>
-                    </div>
-                </Sheet>
+            {(sheet === 'end' || sheet === 'km') && (
+                <EndDaySheet
+                    ending={sheet === 'end'} summary={s} livePlace={live?.place?.name || ''} busy={busy === sheet}
+                    onSubmit={sheet === 'end' ? endDay : saveKm} onClose={() => setSheet(null)}
+                />
             )}
             {ended && (
-                <Celebrate stamp="Day done" title={`${ended.done} visit${ended.done === 1 ? '' : 's'} today`} sub={`${formatMinutes(ended.onSiteMin)} with customers · ${formatDistance(ended.km)} on the road`}>
+                <Celebrate stamp="Day done" title={`${ended.done} visit${ended.done === 1 ? '' : 's'} today`} sub={`${formatMinutes(ended.onSiteMin)} with customers · ${formatEnteredKm(ended.enteredKm) || formatDistance(ended.km)} on the road`}>
                     <button type="button" className="vbf-btn vbf-btn--primary vbf-btn--lg vbf-btn--on-dark" onClick={() => setEnded(null)}>Close</button>
                 </Celebrate>
             )}

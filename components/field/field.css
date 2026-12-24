@@ -270,6 +270,13 @@
 .vbf-sheet__title { font-size: 19px; font-weight: 800; }
 .vbf-sheet__text { font-size: 15px; color: var(--text-secondary); line-height: var(--leading-relaxed); }
 .vbf-sheet__actions { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
+/* End my day: the km box, large, with its unit beside it. */
+.vbf-endday { display: flex; flex-direction: column; gap: var(--space-3); }
+.vbf-km { display: flex; align-items: center; gap: var(--space-3); }
+.vbf-km__box { flex: 1; min-width: 0; min-height: 58px; font-size: 24px; font-weight: var(--weight-bold); }
+.vbf-km__box::placeholder { font-size: 17px; font-weight: var(--weight-normal); }
+.vbf-km__unit { font-size: 17px; font-weight: var(--weight-bold); color: var(--text-secondary); }
+.vbf-km__error { font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--vbf-bad); }
 @keyframes vbf-fade { from { opacity: 0; } }
 @keyframes vbf-rise { from { transform: translateY(24px); opacity: 0.6; } }
 

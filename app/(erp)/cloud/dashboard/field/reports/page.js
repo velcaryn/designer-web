@@ -4,12 +4,13 @@
  * rep against the others, each day, each place, and every visit, which opens
  * in full and exports to CSV.
  *
- * Distances are straight lines between check-ins, not road distance.
+ * Distances are straight lines between check-ins, not road distance. Under
+ * them, marked "entered", is what the rep gave on ending the day.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Papa from 'papaparse';
 import { Download } from 'lucide-react';
-import { formatMinutes, formatDistance, formatRupees, outcomeLabel, placeTypeOf } from '@/lib/cloud/field/constants';
+import { formatMinutes, formatDistance, formatEnteredKm, formatRupees, outcomeLabel, placeTypeOf } from '@/lib/cloud/field/constants';
 import { Kpi, Meter, timeIST, dayIST, todayIST, addDaysKey, visitFlags } from '@/components/cloud-app/field/fieldUi';
 import VisitDrawer from '@/components/cloud-app/field/VisitDrawer';
 import '@/components/cloud-app/field/fieldOffice.css';
@@ -20,6 +21,13 @@ const sum = (xs) => xs.reduce((a, b) => a + (Number(b) || 0), 0);
 // A cell starting with = + - @ would run as a formula when the CSV is opened
 // in a spreadsheet; notes and names are typed by people, so quote those.
 const safeCell = (v) => (typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
+
+/** What the rep entered for the day, under the distance measured from the check-ins. */
+function Entered({ km, note = '' }) {
+    const given = formatEnteredKm(km);
+    if (!given && !note) return null;
+    return <span className="vfo-entered">{given && `${given} entered`}{given && note && ': '}{note && `“${note}”`}</span>;
+}
 
 export default function FieldReports() {
     const [to, setTo] = useState(todayIST);
@@ -58,6 +66,8 @@ export default function FieldReports() {
             offsite: visits.filter(v => v.checkIn?.offsite).length,
             skipped: visits.filter(v => v.status === 'skipped').length,
             days: sum((data?.reps || []).map(r => r.daysWorked)),
+            enteredKm: Math.round(sum((data?.reps || []).map(r => r.enteredKm)) * 10) / 10,
+            enteredDays: sum((data?.reps || []).map(r => r.enteredDays)),
         };
     }, [visits, data]);
 
@@ -111,7 +121,7 @@ export default function FieldReports() {
                         <Kpi label="Planned visits done" value={k.planned ? `${Math.round((k.plannedDone / k.planned) * 100)}%` : 'None'} note={k.skipped ? `${k.skipped} skipped` : undefined} />
                         <Kpi label="Average time on site" value={formatMinutes(k.avgOnSite)} />
                         <Kpi label="Average travel between stops" value={formatMinutes(k.avgTravel)} />
-                        <Kpi label="Distance (straight line)" value={formatDistance(k.km)} />
+                        <Kpi label="Distance (straight line)" value={formatDistance(k.km)} note={k.enteredDays ? `${formatEnteredKm(k.enteredKm)} entered by reps for ${k.enteredDays} day${k.enteredDays === 1 ? '' : 's'}` : undefined} />
                         <Kpi label="Quotes and invoices" value={formatRupees(k.ordersValue)} note={`${k.orders} document${k.orders === 1 ? '' : 's'}`} />
                         <Kpi label="Off-site check-ins" value={k.offsite} note="Over 300 m from the place's pin" />
                         <Kpi label="Days in the field" value={k.days} />
@@ -133,7 +143,7 @@ export default function FieldReports() {
                                                 <td className="num">{r.visitsPerDay ?? ''}</td>
                                                 <td className="num">{formatMinutes(r.avgOnSiteMin)}</td>
                                                 <td className="num">{formatMinutes(r.avgTravelMin)}</td>
-                                                <td className="num">{formatDistance(r.km)}</td>
+                                                <td className="num">{formatDistance(r.km)}<Entered km={r.enteredKm} /></td>
                                                 <td className="num">{formatRupees(r.ordersValue)}</td>
                                                 <td className="num">{r.offsite || ''}</td>
                                             </tr>
@@ -162,7 +172,7 @@ export default function FieldReports() {
                                                 <td className="num">{formatMinutes(d.onSiteMin)}</td>
                                                 <td className="num">{formatMinutes(d.avgOnSiteMin)}</td>
                                                 <td className="num">{formatMinutes(d.travelMin)}</td>
-                                                <td className="num">{formatDistance(d.km)}</td>
+                                                <td className="num">{formatDistance(d.km)}<Entered km={d.enteredKm} note={d.enteredNote} /></td>
                                                 <td className="num">{d.ordersValue ? formatRupees(d.ordersValue) : ''}</td>
                                             </tr>
                                         ))}

@@ -369,7 +369,7 @@ reads nobody's location.
 | Collection | One per | Holds |
 |---|---|---|
 | `erp_field_visits` | stop | The place snapshot, the admin's purpose note, status (planned, in progress, completed, skipped), check-in and check-out with server time, device time and fix, the travel leg, time on site, outcome, notes, contacts, photo ids, documents made there, follow-up date, flags. |
-| `erp_field_days` | rep and day | Start and end fixes and cached totals. Start day marks the rep present in `erp_attendance` with `source: 'field'`; a row the admin marked by hand is never overwritten. |
+| `erp_field_days` | rep and day | Start and end fixes, the km the rep gave (`travelled`) and cached totals. Start day marks the rep present in `erp_attendance` with `source: 'field'`; a row the admin marked by hand is never overwritten. |
 | `erp_field_media` | photo | Visiting cards: JPEG made on the phone at a 1280 px edge, refused over 400 KB or when the bytes are not an image, at most 4 a visit. Its own collection so it can move to object storage. |
 | `erp_notifications` | alert | `audience` (the admins, or one user), kind, title, body, link, `readBy`. |
 
@@ -410,6 +410,18 @@ Documents gain `createdBy`, `clientId`, `visitId` and `approval`.
   shows the rep at the place, End day closes it once more and attendance takes
   the later time, and the earlier end stays on the day in `reopened`, shown on
   the board.
+- **Km travelled, as the rep gives it.** End my day asks roughly how many km the
+  rep travelled: a number box, and a note for words. Something must be entered
+  (0 will do), but only the phone insists: the route never refuses a day for
+  want of it, because a tap waiting in the phone's queue would be lost with the
+  refusal. `readTravelled` (`lib/cloud/field/constants.js`) reads it on both
+  sides: the first number is the distance, words are kept in the note as typed,
+  and over 1,000 km is not believed. It is kept on the day as `travelled`,
+  outside `end`, so a day opened again keeps it, and the ended day on Today can
+  add or change it (the same route). The day's summary carries it as
+  `enteredKm` and `enteredNote`, always shown as entered and never mixed with
+  the straight-line km: on the board, in the reports, in VelBiz Mobile and in
+  the day-ended alert.
 - **The rep never waits on the GPS or on Telegram.** Check in and check out are
   two steps (`lib/cloud/field/checkIn.js`). The tap posts `fixLater: true`: the
   visit opens (or closes) at once with the tap's time, and the phone shows the
