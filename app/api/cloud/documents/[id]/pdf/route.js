@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
 import { getCloudDb, getCloudUser, safeCloudError } from '@/lib/cloudAuth';
-import { renderDocumentHTML } from '@/lib/templateEngine';
+import { renderDocumentHTML, pdfOptions } from '@/lib/templateEngine';
 import { permissionDenied } from '@/lib/permissions';
 import { launchPdfBrowser } from '@/lib/pdfBrowser';
 
@@ -61,19 +61,7 @@ export async function GET(req, context) {
         await pg.setContent(html, { waitUntil: 'networkidle0' });
         await pg.emulateMediaType('print');
 
-        const useLetterhead = !!doc.useUploadedLetterhead;
-        // The wholesale layout (A5 landscape or A4) sets its own page size and
-        // margins with @page, so the PDF follows the document's CSS.
-        const wholesale = doc.printLayout === 'wholesale' || doc.paperSize === 'A5L';
-        const pdfBuffer = await pg.pdf(wholesale
-            ? { printBackground: true, preferCSSPageSize: true }
-            : {
-                format: 'A4',
-                printBackground: true,
-                margin: useLetterhead
-                    ? { top: 0, right: 0, bottom: 0, left: 0 }
-                    : { top: '7mm', right: '14mm', bottom: '10mm', left: '12mm' },
-            });
+        const pdfBuffer = await pg.pdf(pdfOptions(doc));
 
         await browser.close();
 

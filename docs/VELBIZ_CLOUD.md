@@ -217,8 +217,20 @@ Netlify has no font with U+20B9, so a ₹ came out blank there while the same
 PDF looked right on a Mac. The wholesale template carries the glyph itself:
 `lib/templateEngine/rupeeFont.js` is Inter (SIL OFL) cut to that one
 character, about 2 KB, as a data URI with `unicode-range: U+20B9`, first in
-the body and `.mono` font stacks. Any new template that prints ₹ needs the
-same two lines.
+the body font stack. Any new template that prints ₹ needs the same two lines.
+
+**What the paper looks like is measured, not assumed.** Chromium lays a printed
+page out in whole pixels but cuts it at the exact printable width. Until
+December 2026 every A4 invoice lost most of its right-hand borders to that
+fraction of a pixel, and neither the screen nor the HTML showed it. So the
+wholesale layout is drawn on a grid of whole pixels, with a sheet of its own
+width that always fits inside the cut (`GRID` in `wholesale.js` explains the
+rules, including why a fine line is an inset shadow and why each row draws its
+own line), and the classic layout leaves its last pixel empty. Any new printed
+page needs one or the other. `npm run check:print` prints 27 documents the way
+the PDF route does (`pdfOptions`), with the live server's own font, reads each
+PDF back as shapes, and fails if a border is cut, a margin is uneven, a line is
+broken, or a page holds fewer lines than `PAPER_SIZES.fits` promises.
 
 ## Velcaryn Connect posts its books here
 
